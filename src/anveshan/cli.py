@@ -14,7 +14,7 @@ def _arguments():
     parser = argparse.ArgumentParser(prog="anveshan", description="Offline PS05 investigation and evaluation")
     parser.add_argument("--config", default="config.json")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("predict", "analyze", "serve", "verify-sample"):
+    for name in ("predict", "analyze", "serve", "verify-sample", "export-html"):
         command = commands.add_parser(name)
         command.add_argument("--input", required=True, type=Path)
         command.add_argument("--model", type=Path)
@@ -35,6 +35,7 @@ def _arguments():
     train = commands.add_parser("train")
     train.add_argument("--output", required=True, type=Path)
     train.add_argument("--metrics", required=True, type=Path)
+    train.add_argument("--previous", type=Path, help="Score a frozen legacy model on the same held-out cases.")
     train.add_argument("--labeled-features", type=Path,
                        help="Optional JSON rows with case, as_of, features, label. Use synthetic or approved non-personal data.")
     evaluate = commands.add_parser("evaluate")
@@ -54,12 +55,15 @@ def main():
         return int(args.fail_on_difference and (result["match"] != result["expected_items"] or result["unexpected"]))
     config = config_at(args.config)
     if args.command == "train":
-        model, results = fit_and_evaluate(config, config_at(args.labeled_features) if args.labeled_features else None)
+        model, results = fit_and_evaluate(config, config_at(args.labeled_features) if args.labeled_features else None,
+                                          config_at(args.previous) if args.previous else None)
         atomic_json(args.output, model)
         atomic_json(args.metrics, results)
         print(f"Evaluated {results['split']['test']['accounts']} untouched test accounts.")
         return 0
     model = config_at(args.model) if args.model else None
+    if args.command in {"serve", "export-html"}:
+        print("Loading evidence and reconciling statements. Scanned exhibits may take a moment.", flush=True)
     with case_folder(args.input, include_simulated=getattr(args, "simulated", False)) as source:
         case, statements = load_case(source, config, model, simulated=getattr(args, "simulated", False),
                                      use_ncrp=not args.statements_only)
@@ -72,6 +76,10 @@ def main():
         result["prediction_uses_ncrp_gross"] = not args.statements_only
         atomic_json(args.output, result)
         print(f"Compared {result['expected_groups']} NCRP action groups with FIFO attribution.")
+    elif args.command == "export-html":
+        from .portable import write_workspace
+        write_workspace(args.output, case, statements)
+        print(f"Open {args.output.resolve()} directly in your browser.")
     elif args.command == "analyze":
         args.output.mkdir(parents=True, exist_ok=True)
         atomic_json(args.output / "case.json", {key: value for key, value in case.items() if key != "restricted"})

@@ -1,5 +1,6 @@
 """Seeded gradient boosting with regression stumps and an isolation forest."""
 from collections import defaultdict
+from datetime import datetime, timezone
 import math
 
 import numpy as np
@@ -17,36 +18,51 @@ def _candidate_splits(x):
             if min(mask.sum(), (~mask).sum()) >= 12:
                 yield column, float(cut), mask
 
-def fit_boost(x, y, rounds, rate):
+def fit_boost(x, y, rounds, rate, depth=1):
     prior = float(np.clip(y.mean(), .001, .999))
     bias = math.log(prior / (1 - prior))
     predictions = np.full(len(y), bias)
     candidates = list(_candidate_splits(x))
     if not candidates:
-        return {"bias": bias, "stumps": []}
+        return {"bias": bias, "trees": []}
     masks = np.array([mask for _, _, mask in candidates], dtype=float)
-    stumps = []
+    trees = []
     for _ in range(rounds):
         probabilities = _sigmoid(predictions)
         residual = y - probabilities
         hessian = probabilities * (1 - probabilities)
-        left_gradient, left_hessian = masks @ residual, masks @ hessian
-        right_gradient, right_hessian = residual.sum() - left_gradient, hessian.sum() - left_hessian
-        gains = left_gradient ** 2 / (left_hessian + 1) + right_gradient ** 2 / (right_hessian + 1)
-        best = int(gains.argmax())
-        if gains[best] < 1e-8:
-            break
-        column, cut, mask = candidates[best]
-        left = float(rate * left_gradient[best] / (left_hessian[best] + 1))
-        right = float(rate * right_gradient[best] / (right_hessian[best] + 1))
-        stumps.append([column, cut, left, right])
-        predictions += np.where(mask, left, right)
-    return {"bias": bias, "stumps": stumps}
+        def grow(branch, remaining):
+            gradient, curvature = residual * branch, hessian * branch
+            g, h = gradient.sum(), curvature.sum()
+            fallback = [float(rate * g / (h + 1))]
+            if not remaining or branch.sum() < 30:
+                return fallback
+            left_g, left_h = masks @ gradient, masks @ curvature
+            count = masks @ branch
+            gain = left_g ** 2 / (left_h + 1) + (g - left_g) ** 2 / (h - left_h + 1) - g ** 2 / (h + 1)
+            gain[(count < 15) | (branch.sum() - count < 15)] = -np.inf
+            best = int(gain.argmax())
+            if gain[best] <= 1e-8:
+                return fallback
+            column, cut, mask = candidates[best]
+            return [column, cut, grow(branch & mask, remaining - 1), grow(branch & ~mask, remaining - 1)]
+        tree = grow(np.ones(len(y), dtype=bool), depth)
+        trees.append(tree)
+        predictions += _tree_scores(tree, x)
+    return {"bias": bias, "trees": trees}
+
+def _tree_scores(tree, x):
+    if len(tree) == 1:
+        return tree[0]
+    column, cut, left, right = tree
+    return np.where(x[:, column] <= cut, _tree_scores(left, x), _tree_scores(right, x))
 
 def boost_scores(model, x):
     score = np.full(len(x), model["bias"])
-    for column, cut, left, right in model["stumps"]:
+    for column, cut, left, right in model.get("stumps", ()):
         score += np.where(x[:, column] <= cut, left, right)
+    for tree in model.get("trees", ()):
+        score += _tree_scores(tree, x)
     return _sigmoid(score)
 
 def _tree(values, depth, limit, rng):
@@ -108,24 +124,35 @@ def metrics(y, scores, threshold):
             "positive_count": int(labels.sum()), "count": len(labels), "threshold": float(threshold)}
 
 def _threshold(y, scores):
-    choices = [(metrics(y, scores, value), value) for value in np.unique(scores)]
-    return float(max(choices, key=lambda pair: (pair[0]["f1"], pair[0]["precision"], pair[1]))[1])
+    order = np.argsort(-scores, kind="stable")
+    descending = scores[order]
+    ends = np.r_[np.flatnonzero(np.diff(descending)), len(descending) - 1]
+    positive = np.cumsum(y[order])[ends]
+    total_positive = y.sum()
+    best = max(range(len(ends)), key=lambda index: (
+        2 * positive[index] / (ends[index] + 1 + total_positive),
+        positive[index] / (ends[index] + 1), descending[ends[index]]))
+    return float(descending[ends[best]])
 
 def split(rows, train_fraction, validation_fraction):
     groups = defaultdict(list)
     for row in rows:
-        groups[row["case"]].append(row)
+        stamp = datetime.fromisoformat(row["as_of"])
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        groups[row["case"]].append((stamp, row))
     for case, values in groups.items():
-        if len({row["as_of"] for row in values}) != 1:
+        if len({stamp for stamp, _ in values}) != 1:
             raise ValueError(f"Expected one cut-off per case: {case}")
-    times = sorted({row["as_of"] for row in rows})
+    stamped = [pair for group in groups.values() for pair in group]
+    times = sorted({stamp for stamp, _ in stamped})
     a, b = int(len(times) * train_fraction), int(len(times) * (train_fraction + validation_fraction))
     if not 0 < a < b < len(times):
         raise ValueError("Three nonempty chronological blocks are required.")
-    return [[row for row in rows if row["as_of"] in set(group)]
-            for group in (times[:a], times[a:b], times[b:])]
+    return [[row for stamp, row in stamped if stamp in group]
+            for group in map(set, (times[:a], times[a:b], times[b:]))]
 
-def fit_and_evaluate(config, rows=None):
+def fit_and_evaluate(config, rows=None, previous=None):
     params = config["ml"]
     train, validation, test = split(list(generate(config) if rows is None else rows),
                                     params["train_fraction"], params["validation_fraction"])
@@ -135,9 +162,17 @@ def fit_and_evaluate(config, rows=None):
     x, y = arrays(train)
     xv, yv = arrays(validation)
     xt, yt = arrays(test)
+    if any(values.shape[1] != len(FEATURES) or not np.isfinite(values).all() for values in (x, xv, xt)):
+        raise ValueError("All training rows must match the current finite feature schema.")
     if len(np.unique(y)) != 2 or len(np.unique(yv)) != 2:
         raise ValueError("Training and validation each need both labels.")
-    boost = fit_boost(x, y, params["boost_rounds"], params["learning_rate"])
+    candidates = []
+    for depth in (1, 2):
+        candidate = fit_boost(x, y, params["boost_rounds"], params["learning_rate"], depth)
+        values = boost_scores(candidate, xv)
+        stats = metrics(yv, values, _threshold(yv, values))
+        candidates.append((stats["f1"], stats["pr_auc_average_precision"], -depth, candidate))
+    _, _, depth, boost = max(candidates, key=lambda value: value[:3])
     anomaly = fit_isolation(x[y == 0], params["isolation_trees"],
                             params["isolation_sample"], config["seed"])
     def scores(values):
@@ -149,19 +184,25 @@ def fit_and_evaluate(config, rows=None):
     results = {key: {"validation": metrics(yv, validation_scores[key], cutoff),
                      "test": metrics(yt, test_scores[key], cutoff)}
                for key, cutoff in thresholds.items()}
-    return ({"schema_version": 1, "features": list(FEATURES), "gradient_boosting": boost,
+    if previous:
+        columns = [FEATURES.index(name) for name in previous["features"]]
+        cutoff = previous["thresholds"]["gradient_boosting"]
+        results["previous_gradient_boosting"] = {"test": metrics(
+            yt, boost_scores(previous["gradient_boosting"], xt[:, columns]), cutoff)}
+    return ({"schema_version": 2, "features": list(FEATURES), "gradient_boosting": boost,
              "isolation_forest": anomaly, "thresholds": thresholds, "seed": config["seed"]},
-            {"data": "independent synthetic case groups", "metrics": results,
+            {"data": "independent synthetic case groups", "metrics": results, "selected_boost_depth": -depth,
              "split": {name: {"accounts": len(block), "cases": len({r["case"] for r in block}),
                               "start": min(r["as_of"] for r in block), "end": max(r["as_of"] for r in block)}
                        for name, block in zip(("train", "validation", "test"), (train, validation, test))}})
 
 def apply_model(model, risk):
-    if model.get("features") != list(FEATURES):
+    columns = model.get("features", [])
+    if not columns or any(name not in FEATURES for name in columns):
         raise ValueError("Model feature schema does not match this version.")
     if not risk:
         return
-    x = np.array([row["features"] for row in risk], dtype=float)
+    x = np.array([row["features"] for row in risk], dtype=float)[:, [FEATURES.index(name) for name in columns]]
     boost = boost_scores(model["gradient_boosting"], x)
     anomaly = isolation_scores(model["isolation_forest"], x)
     for row, probability, oddity in zip(risk, boost, anomaly):

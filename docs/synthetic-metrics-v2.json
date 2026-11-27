@@ -1,0 +1,167 @@
+{
+  "data": "independent synthetic case groups",
+  "metrics": {
+    "gradient_boosting": {
+      "validation": {
+        "precision": 0.5163398692810458,
+        "recall": 0.9186046511627907,
+        "f1": 0.6610878661087867,
+        "pr_auc_average_precision": 0.6917107888254292,
+        "confusion": [
+          [
+            256,
+            74
+          ],
+          [
+            7,
+            79
+          ]
+        ],
+        "positive_count": 86,
+        "count": 416,
+        "threshold": 0.12111635416553165
+      },
+      "test": {
+        "precision": 0.43373493975903615,
+        "recall": 0.8674698795180723,
+        "f1": 0.5783132530120482,
+        "pr_auc_average_precision": 0.6967655981540363,
+        "confusion": [
+          [
+            287,
+            94
+          ],
+          [
+            11,
+            72
+          ]
+        ],
+        "positive_count": 83,
+        "count": 464,
+        "threshold": 0.12111635416553165
+      }
+    },
+    "isolation_forest": {
+      "validation": {
+        "precision": 0.4779874213836478,
+        "recall": 0.8837209302325582,
+        "f1": 0.6204081632653061,
+        "pr_auc_average_precision": 0.5681026402960645,
+        "confusion": [
+          [
+            247,
+            83
+          ],
+          [
+            10,
+            76
+          ]
+        ],
+        "positive_count": 86,
+        "count": 416,
+        "threshold": 0.5250987766673557
+      },
+      "test": {
+        "precision": 0.39285714285714285,
+        "recall": 0.7951807228915663,
+        "f1": 0.5258964143426295,
+        "pr_auc_average_precision": 0.4736652247787431,
+        "confusion": [
+          [
+            279,
+            102
+          ],
+          [
+            17,
+            66
+          ]
+        ],
+        "positive_count": 83,
+        "count": 464,
+        "threshold": 0.5250987766673557
+      }
+    },
+    "written_rules": {
+      "validation": {
+        "precision": 0.2784090909090909,
+        "recall": 0.5697674418604651,
+        "f1": 0.3740458015267175,
+        "pr_auc_average_precision": 0.2813519970375591,
+        "confusion": [
+          [
+            203,
+            127
+          ],
+          [
+            37,
+            49
+          ]
+        ],
+        "positive_count": 86,
+        "count": 416,
+        "threshold": 50.0
+      },
+      "test": {
+        "precision": 0.22613065326633167,
+        "recall": 0.5421686746987951,
+        "f1": 0.3191489361702128,
+        "pr_auc_average_precision": 0.2615153260685271,
+        "confusion": [
+          [
+            227,
+            154
+          ],
+          [
+            38,
+            45
+          ]
+        ],
+        "positive_count": 83,
+        "count": 464,
+        "threshold": 50.0
+      }
+    },
+    "previous_gradient_boosting": {
+      "test": {
+        "precision": 0.45751633986928103,
+        "recall": 0.8433734939759037,
+        "f1": 0.5932203389830508,
+        "pr_auc_average_precision": 0.6863454841544145,
+        "confusion": [
+          [
+            298,
+            83
+          ],
+          [
+            13,
+            70
+          ]
+        ],
+        "positive_count": 83,
+        "count": 464,
+        "threshold": 0.21212121781669532
+      }
+    }
+  },
+  "selected_boost_depth": 2,
+  "split": {
+    "train": {
+      "accounts": 1616,
+      "cases": 101,
+      "start": "2023-04-11T00:00:00+05:30",
+      "end": "2056-02-17T00:00:00+05:30"
+    },
+    "validation": {
+      "accounts": 416,
+      "cases": 26,
+      "start": "2056-06-16T00:00:00+05:30",
+      "end": "2064-09-02T00:00:00+05:30"
+    },
+    "test": {
+      "accounts": 464,
+      "cases": 29,
+      "start": "2064-12-31T00:00:00+05:30",
+      "end": "2074-03-14T00:00:00+05:30"
+    }
+  }
+}

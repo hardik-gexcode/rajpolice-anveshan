@@ -1,5 +1,7 @@
-from collections import Counter, defaultdict
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
 from datetime import timedelta
+from itertools import accumulate
 from statistics import median
 
 from .types import IST
@@ -9,6 +11,8 @@ FEATURES = (
     "unique_beneficiaries", "credit_to_debit_ratio", "small_credit_share", "round_debit_share",
     "atm_debit_share", "max_idle_days", "max_exact_out_ratio", "matched_in_degree",
     "matched_out_degree", "exact_time_share", "rule_score", "daily_throughput",
+    "rapid_credit_share", "next_debit_minutes", "median_credit_paise",
+    "active_day_credit_density", "beneficiary_concentration",
 )
 
 DESCRIPTIONS = {
@@ -44,6 +48,12 @@ def analyze(statements, events, rules, *, as_of=None, simulated_reactivation=Non
         debits = sorted(outbound[account], key=lambda e: (e.time, e.id))
         exact_in = [e for e in credits if e.precision != "date"]
         exact_out = [e for e in debits if e.precision != "date"]
+        debit_times = [event.time for event in exact_out]
+        cumulative = list(accumulate((event.amount for event in exact_out), initial=0))
+        atm = [event for event in exact_out if event.mode == "ATM"]
+        atm_times = [event.time for event in atm]
+        material_count = rapid_count = 0
+        next_delays = []
         signals = {}
         def hit(name, matches, basis="observed_time", sources=()):
             if name not in signals:
@@ -56,16 +66,23 @@ def analyze(statements, events, rules, *, as_of=None, simulated_reactivation=Non
         rapid_window = timedelta(minutes=rules["rapid_minutes"])
         cash_window = timedelta(minutes=rules["cashout_minutes"])
         for credit in exact_in:
-            near = [x for x in exact_out if credit.time < x.time <= credit.time + rapid_window]
+            start = bisect_right(debit_times, credit.time)
             if credit.amount >= rules["rapid_min_rupees"] * 100:
-                ratio = sum(event.amount for event in near) / credit.amount
+                material_count += 1
+                end = bisect_right(debit_times, credit.time + rapid_window, lo=start)
+                ratio = (cumulative[end] - cumulative[start]) / credit.amount
                 rapid_ratio = max(rapid_ratio, ratio)
+                if start < len(exact_out):
+                    next_delays.append(min(24 * 60, (debit_times[start] - credit.time).total_seconds() / 60))
                 if ratio >= rules["rapid_fraction"]:
-                    hit("RAPID", [credit, *near])
-            cash = [x for x in exact_out if x.mode == "ATM" and
-                    credit.time < x.time <= credit.time + cash_window]
-            if cash:
-                hit("CASHOUT", [credit, *cash])
+                    rapid_count += 1
+                    if "RAPID" not in signals:
+                        hit("RAPID", [credit, *exact_out[start:end]])
+            if "CASHOUT" not in signals:
+                begin = bisect_right(atm_times, credit.time)
+                end = bisect_right(atm_times, credit.time + cash_window, lo=begin)
+                if end > begin:
+                    hit("CASHOUT", [credit, *atm[begin:end]])
 
         small = [event for event in credits if event.amount < rules["small_credit_rupees"] * 100]
         small_days = defaultdict(list)
@@ -100,7 +117,9 @@ def analyze(statements, events, rules, *, as_of=None, simulated_reactivation=Non
 
         fanout_window = timedelta(minutes=rules["fanout_minutes"])
         for debit in exact_out:
-            near = [x for x in exact_out if debit.time <= x.time <= debit.time + fanout_window and not x.exit]
+            begin = bisect_left(debit_times, debit.time)
+            end = bisect_right(debit_times, debit.time + fanout_window, lo=begin)
+            near = [x for x in exact_out[begin:end] if not x.exit]
             if len({event.receiver for event in near}) >= rules["fanout_count"]:
                 hit("FANOUT", near)
                 break
@@ -130,6 +149,10 @@ def analyze(statements, events, rules, *, as_of=None, simulated_reactivation=Non
             len({e.receiver for e in debits if e.credit}),
             (len(exact_in) + len(exact_out)) / max(len(credits) + len(debits), 1), 0,
             median(volume) if volume else 0,
+            rapid_count / max(material_count, 1), median(next_delays) if next_delays else 24 * 60,
+            median([item.amount for item in credits]) if credits else 0,
+            len(credits) / max(sum(received > 0 for received, _ in daily.values()), 1),
+            len(largest) / max(len(debits), 1),
         ]
         result[account] = {"account": account, "bank": statement.bank, "owner": statement.owner,
                            "signals": signals, "features": vector, "statement_issues": len(statement.issues)}

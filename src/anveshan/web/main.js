@@ -7,7 +7,7 @@ const nav = [
   ["joint","⌘","Joint graph"],["requests","≡","Lawful requests"],["report","⇩","Case report"]
 ];
 const state = {data:null, tab:"desk", ack:"", rule:"FIFO", account:"", utr:"", q:"", page:0,
-  preview:null, statements:new Map(), restricted:null, focus:"", layers:new Set(["money","infrastructure","bridge","cross-case","pending"])};
+  activityRange:"3M", activityMeasure:"payments", portable:false, preview:null, statements:new Map(), restricted:null, focus:"", layers:new Set(["money","infrastructure","bridge","cross-case","pending"])};
 const fmt = new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2,minimumFractionDigits:0});
 const dates = new Intl.DateTimeFormat("en-IN",{dateStyle:"medium",timeZone:"Asia/Kolkata"});
 const clock = new Intl.DateTimeFormat("en-IN",{timeStyle:"short",timeZone:"Asia/Kolkata"});
@@ -33,19 +33,20 @@ const metric = (t,v,sub) => `<article class="metric"><span>${esc(t)}</span><b>${
 const filter = (t,a,v,on) => `<button class="filter" type="button" data-action="${a}" data-value="${esc(v)}" aria-pressed="${on}">${esc(t)}</button>`;
 const methods = () => `<div class="pills" aria-label="Tracing method">${[["FIFO","FIFO"],["LIFO","LIFO"],["PRO","Pro rata"]].map(([k,v])=>filter(v,"rule",k,state.rule===k)).join("")}</div>`;
 const refs = v => esc(Array.isArray(v)?v.join(" · "):v);
-let resize, graphZoom, toastTimer;
+let resize, activityResize, graphZoom, toastTimer;
 function notify(message) {
   const el=$("#toast");el.textContent=message;el.classList.add("show");
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove("show"),4500);
 }
 async function get(url, args) {
-  const response=await fetch(url,args);
+  const response=await fetch(appURL(url),{signal:AbortSignal.timeout(url.includes("/preview")?120000:20000),...args});
   if (!response.ok) {
     const info=await response.json().catch(()=>({}));
     throw new Error(info.error || "Request failed ("+response.status+")");
   }
   return response;
 }
+const appURL=url=>new URL(url.replace(/^\//,""),document.baseURI);
 function hero(title, copy, kicker, extra="") {
   return `<section class="hero"><div><p class="eyebrow">${esc(kicker)}</p><h1>${esc(title)}</h1><p>${esc(copy)}</p>${extra}</div>
     <canvas id="hero-graph" role="img" aria-label="Illustration of evidence links"></canvas></section>`;
@@ -74,7 +75,7 @@ function desk() {
   ].sort((a,b)=>a.time.localeCompare(b.time));
   const chronology=events.length ? `<div class="timeline">${events.map(e=>`<article><span class="marker ${e.kind==="registration"?"infra":""}"></span>
     <time datetime="${esc(e.time)}">${esc(dates.format(new Date(e.time)))}</time><div><strong>${esc(e.label)}</strong>${small(nice(e.kind))}</div></article>`).join("")}</div>` : blank("No timeline results.");
-  return hero(subject?.description||"Follow the evidence.","Trace reported payments, compare the funds held across three methods and review related infrastructure.",subject?.ack||"Case desk")+
+  return deskHeading(subject)+
     `<div class="cards">${metric("Reported loss",rs(scope.reduce((a,b)=>a+b.amount,0)),"From the complaint records")}
     ${metric("Verified UTRs",data.trails.FIFO.roots.filter(scoped).length+" / "+scope.length,"Matched to statement debits")}
     ${metric("Accounts in trace",linked.size,"Observed statements")}
@@ -93,7 +94,7 @@ function statements() {
   const rows=(data?.rows||[]).filter(r=>ok(r.account,r.utr,r.counterparty,r.narration,r.source));
   const size=30, selected=Math.min(state.page,Math.max(0,Math.ceil(rows.length/size)-1));
   const select=`<div class="actions"><select id="account" aria-label="Select statement">${options(list.map(x=>[x.account,x.bank+" · "+x.account]),state.account)}</select>
-    <label class="file-label" for="file">Preview a statement</label><input type="file" id="file" accept=".pdf,.xlsx,.csv" hidden></div>`;
+    ${state.portable?pill("Offline snapshot"): '<label class="file-label" for="file">Preview a statement</label><input type="file" id="file" accept=".pdf,.xlsx,.csv" hidden>'}</div>`;
   let content=blank("Loading statement data…");
   if(data) content=`<div class="pills">${pill(data.rows.length+" rows")}${pill(data.issues.length?data.issues.length+" review flags":"Balances reconciled",data.issues.length?"ochre":"green")}</div>
     ${data.issues.length?`<details class="mt"><summary>Review source rows</summary><pre>${esc(data.issues.join("\n"))}</pre></details>`:""}
@@ -269,11 +270,14 @@ function drawGraph(){
     for(const e of edges){
       const a=nodes.get(e.from),b=nodes.get(e.to);
       if(a===b)continue;
-      const angle=Math.atan2(b.y-a.y,b.x-a.x),x=b.x-Math.cos(angle)*8,y=b.y-Math.sin(angle)*8;
+      const separation=b.x-a.x, horizontal=Math.abs(separation)>14;
+      const bend=horizontal?separation*.55:Math.max(35,Math.abs(b.y-a.y)*.44);
+      const midA=[a.x+bend,a.y],midB=[horizontal?b.x-bend:b.x+bend,b.y];
+      const angle=Math.atan2(b.y-midB[1],b.x-midB[0]),x=b.x-Math.cos(angle)*9,y=b.y-Math.sin(angle)*9;
       ctx.beginPath();ctx.strokeStyle=shades[e.layer];ctx.globalAlpha=.72;
       ctx.lineWidth=e.traced_paise?Math.min(5,.6+Math.log10(Math.max(10,e.traced_paise))/2):1.4;
       ctx.setLineDash(["bridge","pending"].includes(e.layer)?[5,4]:[]);
-      ctx.moveTo(a.x,a.y);ctx.lineTo(x,y);ctx.stroke();
+      ctx.moveTo(a.x,a.y);ctx.bezierCurveTo(...midA,...midB,x,y);ctx.stroke();
       if(!hero){ctx.beginPath();ctx.fillStyle=shades[e.layer];ctx.moveTo(x,y);
         ctx.lineTo(x-7*Math.cos(angle-.49),y-7*Math.sin(angle-.49));ctx.lineTo(x-7*Math.cos(angle+.49),y-7*Math.sin(angle+.49));ctx.fill();}
     }
@@ -316,12 +320,13 @@ function drawGraph(){
 }
 function render(){
   if(!state.data)return;
-  resize?.disconnect();graphZoom=null;
+  while(portableUrls.length)URL.revokeObjectURL(portableUrls.pop());
+  resize?.disconnect();activityResize?.disconnect();graphZoom=null;
   $("#navigation").innerHTML=nav.map(([k,i,t],n)=>(n===2?'<span class="nav-heading">Evidence</span>':n===7?'<span class="nav-heading">Review</span>':"")+
     `<a class="nav-link" href="#${k}"${state.tab===k?' aria-current="page"':""}><span class="nav-icon" aria-hidden="true">${i}</span>${t}</a>`).join("");
   $("#scope").innerHTML=`<select id="ack" aria-label="Complaint scope">${options([["","All complaints"],...state.data.case_metadata.map(c=>[c.ack,c.ack])],state.ack)}</select>`;
   $("#content").innerHTML=views[state.tab]();
-  drawGraph();
+  drawGraph();drawActivity();
 }
 async function fillStatement(){
   if(!state.account||state.statements.has(state.account))return;
@@ -343,16 +348,25 @@ document.addEventListener("change",async e=>{
   if(e.target.id==="ack"){state.ack=v;state.utr="";render();}
   if(e.target.id==="account"){state.account=v;state.preview=null;state.page=0;render();fillStatement();}
   if(e.target.id==="utr"){state.utr=v;render();}
+  if(e.target.id==="activity-measure"){state.activityMeasure=v;render();$("#activity-measure")?.focus();}
   if(e.target.id==="confirm"){
     if(!e.target.checked){render();return;}
     const query=new URLSearchParams({ack:state.ack,rule:state.rule});
     try{
-      await get("/api/review?"+query,{method:"POST",headers:{"Content-Type":"application/json"},body:'{"reviewed":true}'});
+      if(!state.portable)await get("/api/review?"+query,{method:"POST",headers:{"Content-Type":"application/json"},body:'{"reviewed":true}'});
       if(!e.target.checked||!e.target.isConnected)return;
       const actions=$("#report-downloads"); actions.replaceChildren();
       for(const [suffix,title] of [["pdf","Download PDF"],["xlsx","Download Excel"]]){
         const link=document.createElement("a"); link.className="action"+(suffix==="pdf"?" primary":"");
-        link.href="/api/report."+suffix+"?"+query;link.textContent=title;actions.append(link);
+        if(state.portable){
+          const item=document.getElementById(["export",state.ack,state.rule,suffix].join("-"));
+          if(!item)continue;
+          const mime=suffix==="pdf"?"application/pdf":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+          const object=URL.createObjectURL(new Blob([decode(item.textContent)],{type:mime}));
+          portableUrls.push(object);
+          link.href=object;link.download="anveshan-report."+suffix;
+        }else link.href=appURL("/api/report."+suffix+"?"+query);
+        link.textContent=title;actions.append(link);
       }
     }catch(error){notify(error.message);render();}
   }
@@ -371,19 +385,180 @@ document.addEventListener("click",async e=>{
   if(action==="go"){location.hash=value;return;}
   if(action==="account-request"){state.q=value.toLowerCase();$("#search").value=value;location.hash="requests";return;}
   if(action==="rule"){state.rule=value;render();return;}
+  if(action==="range"){state.activityRange=value;render();document.querySelector(".range-toggle[aria-pressed=true]")?.focus();return;}
   if(action==="ack"){state.ack=value;state.utr="";render();return;}
   if(action==="layer"){state.layers.has(value)?state.layers.delete(value):state.layers.add(value);render();return;}
   if(action==="unfocus"){state.focus="";render();return;}
   if(action==="zoom"){graphZoom?.(value);return;}
   if(action==="page"){state.page=Math.max(0,state.page+Number(value));render();return;}
   if(action==="preview-close"){state.preview=null;state.page=0;render();return;}
+  if(action==="retry"){boot();return;}
   try{
-    if(action==="copy"){await navigator.clipboard.writeText(document.getElementById(value).textContent);notify("Draft copied.");}
+    if(action==="copy"){await copyText(document.getElementById(value).textContent);notify("Draft copied.");}
     if(action==="restricted"){state.restricted=await(await get("/api/restricted")).json();render();}
   }catch(error){notify(error.message);}
 });
-(async ()=>{
+
+const HOUR=3600000, DAY=24*HOUR, IST_OFFSET=5.5*HOUR;
+const activityRanges={
+  H:[HOUR/6,6,"Last hour · 10-minute buckets"],D:[HOUR,24,"Last day · hourly"],
+  W:[DAY,7,"Last week · daily"],M:[DAY,30,"Last 30 days · daily"],
+  "3M":[7*DAY,13,"Last 13 weeks · weekly"],Y:[30*DAY,12,"Last 360 days · 30-day buckets"],
+};
+const compactMoney=new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",notation:"compact",maximumFractionDigits:1});
+const shortDay=new Intl.DateTimeFormat("en-IN",{day:"numeric",month:"short",timeZone:"Asia/Kolkata"});
+function activity(){
+  return `<section class="activity-card" aria-labelledby="activity-title">
+    <div class="activity-head"><div><h2 id="activity-title">Case activity</h2><p id="activity-window" class="secondary"></p></div>
+    <label class="activity-measure"><span class="sr-only">Activity measure</span><select id="activity-measure">
+    ${options([["payments","Reported payments"],["movement","Traced movement"]],state.activityMeasure)}</select></label></div>
+    <div class="range-switch" role="group" aria-label="Activity time range">
+    ${Object.keys(activityRanges).map(key=>`<button type="button" class="range-toggle" data-action="range" data-value="${key}"
+       title="${esc(activityRanges[key][2])}" aria-pressed="${state.activityRange===key}">${key}</button>`).join("")}</div>
+    <div class="chart-frame"><canvas id="activity-chart" tabindex="0" aria-label="Amount by time bucket. Use left and right arrows to read each value."></canvas></div>
+    <div class="activity-foot"><span id="activity-caption" aria-live="polite"></span><span id="activity-note"></span></div>
+  </section>`;
+}
+function deskHeading(subject){
+  return `<div class="desk-intro">
+    <section class="case-lead"><div><p class="eyebrow">${subject?esc(subject.ack):"Case desk"}</p>
+    <h1>${esc(subject?.description||"Follow the evidence.")}</h1>
+    <p>Trace reported payments and connect financial activity to the infrastructure behind it.</p>
+    <div class="actions">${btn("Explore money trail","go","trail",true)}${btn("Open relationship graph","go","joint")}</div></div>
+    <canvas id="hero-graph" role="img" aria-label="Concept map from a victim UTR to recipients and infrastructure"></canvas>
+    </section>${activity()}</div>`;
+}
+function activityPoints() {
+  if(state.activityMeasure==="payments"){
+    return claims().map(c=>({time:Date.parse(c.time),precision:"minute",amount:c.amount}));
+  }
+  return state.data.trails[state.rule].edges.filter(e=>scoped(e)&&e.layer>0)
+    .map(e=>({time:Date.parse(e.time),precision:e.precision,amount:e.traced_paise}));
+}
+function drawActivity(){
+  const canvas=$("#activity-chart");
+  if(!canvas)return;
+  const [step,count,description]=activityRanges[state.activityRange];
+  const points=activityPoints().filter(p=>Number.isFinite(p.time));
+  const accepted=step<DAY?points.filter(p=>p.precision!=="date"):points;
+  const source=accepted.length?accepted:points;
+  const latest=source.reduce((max,p)=>Math.max(max,p.time),0);
+  const end=Math.floor((latest+IST_OFFSET)/step)*step-IST_OFFSET+step;
+  const start=end-step*count;
+  const buckets=Array.from({length:count},(_,i)=>({start:start+i*step,amount:0,count:0}));
+  for(const point of accepted){
+    const bin=buckets[Math.floor((point.time-start)/step)];
+    if(bin){bin.amount+=point.amount;bin.count++;}
+  }
+  let active=buckets.reduce((at,b,i)=>b.count?i:at,-1);
+  const emptySeries=!buckets.some(b=>b.count);
+  const stamp=t=>step<DAY?clock.format(new Date(t)):shortDay.format(new Date(t));
+  $("#activity-window").textContent=description+(source.length?" · IST":"");
+  $("#activity-note").textContent=step<DAY&&accepted.length<points.length ? "Date-only rows excluded" :
+    state.activityMeasure==="movement" ? state.rule+" · Amounts sum across traced hops" : "Complaint records";
+  function paint(){
+    const w=canvas.clientWidth,h=canvas.clientHeight;
+    if(!w||!h)return;
+    const dpi=Math.min(2,window.devicePixelRatio||1);
+    canvas.width=w*dpi;canvas.height=h*dpi;
+    const ctx=canvas.getContext("2d");ctx.scale(dpi,dpi);
+    const left=10,right=w-57,top=20,base=h-32;
+    const max=Math.max(100,...buckets.map(b=>b.amount));
+    const pow=10**Math.floor(Math.log10(max));
+    const round=Math.ceil(max/pow)*pow;
+    const x=i=>left+i*(right-left)/Math.max(count-1,1), y=v=>base-v/round*(base-top);
+    ctx.font="11px Segoe UI, sans-serif";
+    for(let tick=0;tick<=4;tick++){
+      const height=y(round*tick/4);
+      ctx.beginPath();ctx.strokeStyle="#eae4dd";ctx.moveTo(left,height);ctx.lineTo(right,height);ctx.stroke();
+      ctx.fillStyle="#66605a";ctx.textAlign="right";ctx.fillText(compactMoney.format(round*tick/400),w-6,height+4);
+    }
+    const stride=Math.ceil((count-1)/3);
+    if(source.length)for(let i=0;i<count;i+=stride){
+      ctx.beginPath();ctx.strokeStyle="#eee9e3";ctx.moveTo(x(i),top);ctx.lineTo(x(i),base);ctx.stroke();
+      ctx.fillStyle="#66605a";ctx.textAlign=i?"center":"left";ctx.fillText(stamp(buckets[i].start),x(i),base+19);
+    }
+    if(emptySeries){
+      ctx.fillStyle="#59514b";ctx.textAlign="center";ctx.fillText("No dated activity in this range.",(left+right)/2,(base+top)/2);
+      $("#activity-caption").textContent="No matching events";
+      return;
+    }
+    function trace(){
+      ctx.moveTo(x(0),y(buckets[0].amount));
+      for(let i=1;i<count;i++){
+        const mid=(x(i-1)+x(i))/2;
+        ctx.bezierCurveTo(mid,y(buckets[i-1].amount),mid,y(buckets[i].amount),x(i),y(buckets[i].amount));
+      }
+    }
+    ctx.beginPath();trace();ctx.lineTo(right,base);ctx.lineTo(left,base);ctx.closePath();
+    const fill=ctx.createLinearGradient(0,top,0,base);fill.addColorStop(0,"#f3a26266");fill.addColorStop(1,"#ffd3ad08");
+    ctx.fillStyle=fill;ctx.fill();
+    ctx.beginPath();trace();ctx.strokeStyle="#b9501d";ctx.lineWidth=2;ctx.stroke();
+    for(let i=0;i<count;i++)if(buckets[i].count||i===active){
+      ctx.beginPath();ctx.arc(x(i),y(buckets[i].amount),i===active?5:3.5,0,Math.PI*2);
+      ctx.fillStyle="#fffaf4";ctx.fill();ctx.strokeStyle=i===active?"#2a2521":"#b9501d";ctx.lineWidth=1.6;ctx.stroke();
+    }
+    if(active>=0){
+      const b=buckets[active], word=rs(b.amount);
+      ctx.font="600 12px Segoe UI, sans-serif";
+      const width=ctx.measureText(word).width+18, leftLabel=Math.max(3,Math.min(right-width+3,x(active)-width/2));
+      const labelY=Math.max(3,y(b.amount)-33);
+      ctx.fillStyle="#27221e";ctx.beginPath();ctx.roundRect(leftLabel,labelY,width,23,6);ctx.fill();
+      ctx.fillStyle="#fff";ctx.textAlign="center";ctx.fillText(word,leftLabel+width/2,labelY+16);
+      const dateLabel=step>DAY?stamp(b.start)+" – "+stamp(b.start+step-1):stamp(b.start);
+      $("#activity-caption").textContent=dateLabel+" · "+word+" · "+b.count+(b.count===1?" entry":" entries");
+    }
+  }
+  const handle=e=>{
+    const box=canvas.getBoundingClientRect();
+    active=Math.max(0,Math.min(count-1,Math.round((e.clientX-box.left-10)/Math.max(1,box.width-67)*(count-1))));
+    paint();
+  };
+  canvas.addEventListener("pointermove",e=>{if(e.pointerType!=="touch")handle(e);});
+  canvas.addEventListener("pointerup",handle);
+  canvas.addEventListener("keydown",e=>{
+    if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
+    e.preventDefault();
+    active=e.key==="Home"?0:e.key==="End"?count-1:Math.max(0,Math.min(count-1,active+(e.key==="ArrowRight"?1:-1)));
+    paint();
+  });
+  activityResize=new ResizeObserver(paint);
+  activityResize.observe(canvas);paint();
+}
+const portableUrls=[];
+const decode=b64=>Uint8Array.from(atob(b64.trim()),ch=>ch.charCodeAt(0));
+async function copyText(text){
+  try{if(navigator.clipboard){await navigator.clipboard.writeText(text);return;}}catch(_error){}
+  const field=document.createElement("textarea");
+  field.className="sr-only";field.value=text;document.body.append(field);field.select();
+  try{if(!document.execCommand("copy"))throw new Error("Select the draft text to copy it.");}
+  finally{field.remove();}
+}
+async function boot(){
+  $("#content").innerHTML='<p class="loading" role="status">Opening case exhibits…</p>';
   try{
-    state.data=await(await get("/api/case")).json();state.account=Object.keys(state.data.statements)[0]||"";route();
-  }catch(error){$("#content").innerHTML=`<p class="callout warning">${esc(error.message)}</p>`;}
-})();
+    const snapshot=$("#case-snapshot");
+    if(snapshot){
+      if(!globalThis.DecompressionStream)throw new Error("Open this offline workspace with a recent version of Edge, Chrome, Firefox or Safari.");
+      const stream=new Blob([decode(snapshot.textContent)]).stream().pipeThrough(new DecompressionStream("gzip"));
+      const data=await new Response(stream).json();
+      state.portable=true;
+      state.data=data.case;
+      state.statements=new Map(Object.entries(data.statements));
+      $(".sidebar-foot small").textContent="Offline sample workspace";
+    }else{
+      if(location.protocol==="file:"){
+        $("#content").innerHTML=page("Open a case workspace","This file is part of the application source.")+
+          blank("Open the packaged Anveshan_PS05_Demo.html directly, or use the serve command in README.md to load your own evidence.");
+        return;
+      }
+      state.data=await(await get("/api/case")).json();
+    }
+    state.account=Object.keys(state.data.statements)[0]||"";
+    route();
+  }catch(error){
+    $("#content").innerHTML=page("Case could not load",error.message)+
+      (location.protocol==="file:"?"":btn("Try again","retry","",true));
+  }
+}
+boot();

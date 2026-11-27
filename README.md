@@ -2,7 +2,17 @@
 
 An offline PS05 investigation workspace for Team AgniBytes. It normalizes bank statements, scores mule patterns with transaction evidence, traces reported UTRs under three accounting methods and links financial activity to passive infrastructure records.
 
-## Start locally
+## Open the sample in a browser
+
+Double-click the separate release file **Anveshan_PS05_Demo.html**. It contains its styles, scripts, normalized sample evidence and report downloads. For a new organizer-supplied bundle, generate another portable viewer after local setup:
+
+```sh
+python -m anveshan export-html --input data/PS05_demo_data --model models/synthetic.json --output artifacts/Anveshan_PS05_Demo.html
+```
+
+Open the generated file in a current browser. It supports case search, the activity chart, both graphs, tracing controls, statement rows and report downloads. Raw document ingestion, upload preview and reviewer-only simulated exhibits run in the full workspace below. Keep the portable demo with the hackathon materials. Publish the source ZIP separately.
+
+## Start the full workspace
 
 Requires Python 3.12 or newer. For scanned PDFs install Tesseract English on Linux. On Windows, Anveshan can use local Windows English OCR.
 
@@ -21,6 +31,8 @@ python -m anveshan train --output artifacts/model.json --metrics artifacts/metri
 ```
 
 See the [evaluation workflow](docs/EVALUATION.md), [results](docs/RESULTS.md) and [requirements](REQUIREMENTS.md). All CLI paths accept absolute or relative values. Pass `--config` before the command to supply different settings.
+
+The case desk chart uses reported payments or the selected method's attributed movements, with H, D, W, M, 3M and Y ranges anchored to recorded activity. Point values are available by pointer or keyboard. The revised model prioritizes recall. The frozen original model is available at `models/synthetic-v1.json` for a more conservative triage option and reproducible comparison.
 
 ## Architecture
 

@@ -2,9 +2,11 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from io import BytesIO
 import base64
+import gzip
 import json
 import os
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import unittest
 from wsgiref.util import setup_testing_defaults
@@ -18,13 +20,15 @@ from anveshan.evidence import seal, verify
 from anveshan.ingest import parse_statement, reconcile
 from anveshan.infra import lawful_demo, passive
 from anveshan.judge import compare, write_predictions
-from anveshan.ml import metrics, split
+from anveshan.ml import _threshold, metrics, split
+from anveshan.portable import write_workspace
 from anveshan.report import report_excel, report_pdf, workbook_bytes
 from anveshan.server import application
 from anveshan.service import config_at, load_case
 from anveshan.trace import trace
 from anveshan.transfers import build_transfers, ledger_order
 from anveshan.types import Claim, Row, Statement, IST, UTC, money, time_value, utr_value
+import numpy as np
 
 CONFIG = config_at(Path(__file__).resolve().parents[1] / "config.json")
 DAY = datetime(2026, 8, 10, 10, tzinfo=IST)
@@ -189,6 +193,14 @@ class IntegrityTests(unittest.TestCase):
             self.assertEqual(passive(root)["pivots"][0]["strength"], "shared_certificate")
 
 class EvaluationTests(unittest.TestCase):
+    def test_fast_threshold_preserves_f1_precision_and_cutoff_tiebreaks(self):
+        labels = np.array([0, 1, 1, 0, 1, 0])
+        scores = np.array([.9, .8, .8, .6, .3, .3])
+        def priority(cutoff):
+            score = metrics(labels, scores, cutoff)
+            return score["f1"], score["precision"], cutoff
+        self.assertEqual(_threshold(labels, scores), max(np.unique(scores), key=priority))
+
     def test_average_precision_and_confusion(self):
         result = metrics([1,0,1,0],[.9,.8,.6,.3],.65)
         self.assertEqual(result["confusion"], [[1,1],[1,1]])
@@ -225,6 +237,20 @@ class EvaluationTests(unittest.TestCase):
             self.assertEqual(compare(predictions,keys,spec)["match"],1)
 
 class ReportsTests(unittest.TestCase):
+    def test_portable_case_contains_inline_assets_without_restricted_data(self):
+        case, statements = result_fixture()
+        with TemporaryDirectory() as directory:
+            destination = Path(directory) / "demo.html"
+            write_workspace(destination, case, statements)
+            html = destination.read_text(encoding="utf-8")
+        embedded = re.search(r'id="case-snapshot" type="application/octet-stream">([^<]+)', html)
+        payload = json.loads(gzip.decompress(base64.b64decode(embedded[1])))
+        self.assertNotIn("restricted", payload["case"])
+        self.assertTrue(payload["statements"])
+        self.assertIn('id="export--FIFO-xlsx"', html)
+        self.assertNotIn('src="main.js"', html)
+        self.assertNotIn('href="main.css"', html)
+
     def test_pdf_and_xlsx_are_real_files(self):
         case,_ = result_fixture()
         pdf = PdfReader(BytesIO(report_pdf(case)))

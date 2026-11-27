@@ -10,7 +10,7 @@
     "watch":20, "medium":40, "high":60
   },
   "ml": {
-    "case_count": 120, "train_fraction": 0.6, "validation_fraction": 0.2,
+    "case_count": 156, "train_fraction": 0.65, "validation_fraction": 0.17,
     "boost_rounds": 55, "learning_rate": 0.18, "isolation_trees": 48,
     "isolation_sample": 96
   }

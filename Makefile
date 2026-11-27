@@ -3,7 +3,7 @@ DATA ?= data/PS05_demo_data
 OUT ?= artifacts
 MODEL ?= models/synthetic.json
 
-.PHONY: setup test train predict analyze verify serve docker
+.PHONY: setup test train predict analyze verify serve demo docker
 setup:
 	$(PYTHON) -m pip install -e .
 
@@ -24,6 +24,9 @@ verify:
 
 serve:
 	$(PYTHON) -m anveshan serve --input "$(DATA)" --model "$(MODEL)"
+
+demo:
+	$(PYTHON) -m anveshan export-html --input "$(DATA)" --model "$(MODEL)" --output "$(OUT)/Anveshan_PS05_Demo.html"
 
 docker:
 	docker build -t anveshan:local .

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>Anveshan | Investigation workspace</title>
-  <link rel="stylesheet" href="/assets/main.css">
-  <script src="/assets/main.js" defer></script>
+  <link rel="stylesheet" href="main.css">
+  <script src="main.js" defer></script>
 </head>
 <body>
   <div class="layout">
@@ -21,7 +21,8 @@
         <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Account, UTR or domain" aria-label="Search account, UTR or domain"></label>
         <div id="scope" class="scope"></div>
       </header>
-      <main id="content" tabindex="-1"><div class="loading">Loading case exhibits…</div></main>
+      <main id="content" tabindex="-1"><div class="loading" role="status">Opening case exhibits…</div>
+        <noscript><p class="callout">Enable JavaScript to open this workspace.</p></noscript></main>
     </section>
   </div>
   <div id="toast" role="status" aria-live="polite"></div>

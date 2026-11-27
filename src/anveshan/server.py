@@ -1,5 +1,6 @@
 import base64
 from datetime import datetime, timezone
+import gzip
 from hashlib import sha256
 import hmac
 from http import HTTPStatus
@@ -22,6 +23,9 @@ from .report import report_excel, report_pdf
 from .service import config_at, load_case, statement_table
 
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
+          "/index.html": ("index.html", "text/html; charset=utf-8"),
+          "/main.css": ("main.css", "text/css; charset=utf-8"),
+          "/main.js": ("main.js", "text/javascript; charset=utf-8"),
           "/assets/main.css": ("main.css", "text/css; charset=utf-8"),
           "/assets/main.js": ("main.js", "text/javascript; charset=utf-8")}
 DOWNLOADS = {"/api/report.pdf": (report_pdf, "application/pdf", "anveshan-report.pdf"),
@@ -44,6 +48,11 @@ def application(case, statements, *, analyst_password=None, reviewer_password=No
     known_acks = {c["ack"] for c in case["claims"]}
     bundle = {url: (files("anveshan").joinpath("web", name).read_bytes(), mime)
               for url, (name, mime) in STATIC.items()}
+    browser_payloads = {}
+    for role in ("analyst", "reviewer"):
+        encoded = json.dumps(public | {"reviewer": role == "reviewer", "restricted_available": bool(restricted)},
+                             ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+        browser_payloads[role] = (encoded, gzip.compress(encoded, compresslevel=4, mtime=0))
 
     def role_for(environ):
         if local_demo and not (analyst_password or reviewer_password):
@@ -103,7 +112,14 @@ def application(case, statements, *, analyst_password=None, reviewer_password=No
             return response(payload, mime=mime)
         if method == "GET" and path == "/api/case":
             record("load_case")
-            return response(public | {"reviewer": role == "reviewer", "restricted_available": bool(restricted)})
+            encodings = {item.split(";", 1)[0].strip().lower() for item in
+                         environ.get("HTTP_ACCEPT_ENCODING", "").split(",")
+                         if not re.search(r";\s*q=0(?:\.0+)?\s*$", item)}
+            plain, compressed = browser_payloads[role]
+            headers = (("Vary", "Accept-Encoding"),)
+            if "gzip" in encodings:
+                return response(compressed, extra=(*headers, ("Content-Encoding", "gzip")))
+            return response(plain, extra=headers)
         if method == "GET" and path.startswith("/api/statement/"):
             account = path.rsplit("/", 1)[-1]
             statement = statements.get(account)
