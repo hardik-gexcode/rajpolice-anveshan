@@ -32,6 +32,7 @@ def _arguments():
             command.add_argument("--host", default="127.0.0.1")
             command.add_argument("--port", type=int, default=8000)
             command.add_argument("--audit", default="data/audit.jsonl")
+            command.add_argument("--case-store", type=Path, default=Path("data/cases"))
     train = commands.add_parser("train")
     train.add_argument("--output", required=True, type=Path)
     train.add_argument("--metrics", required=True, type=Path)
@@ -44,6 +45,10 @@ def _arguments():
     evaluate.add_argument("--spec", type=Path, required=True)
     evaluate.add_argument("--output", type=Path, required=True)
     evaluate.add_argument("--fail-on-difference", action="store_true")
+    precision = commands.add_parser("evaluate-precision")
+    precision.add_argument("--model", required=True, type=Path)
+    precision.add_argument("--output", required=True, type=Path)
+    precision.add_argument("--updated-model", type=Path)
     return parser.parse_args()
 
 def main():
@@ -54,6 +59,15 @@ def main():
         print(f"Matched {result['match']} / {result['expected_items']} reference items; {result['unexpected']} extras.")
         return int(args.fail_on_difference and (result["match"] != result["expected_items"] or result["unexpected"]))
     config = config_at(args.config)
+    if args.command == "evaluate-precision":
+        from .precision import assess
+        model = config_at(args.model)
+        result = assess(config, model)
+        atomic_json(args.output, result)
+        if args.updated_model:
+            atomic_json(args.updated_model, model | {"precision_evaluation": result})
+        print(f"Held-out precision: {result['precision_first']['precision']:.2%}")
+        return 0
     if args.command == "train":
         model, results = fit_and_evaluate(config, config_at(args.labeled_features) if args.labeled_features else None,
                                           config_at(args.previous) if args.previous else None)
@@ -90,7 +104,9 @@ def main():
             (args.output / "report.xlsx").write_bytes(report_excel(case))
     else:
         from .server import serve
-        serve(case, statements, args.host, args.port, audit_path=args.audit)
+        from .case_store import CaseStore
+        serve(case, statements, args.host, args.port, audit_path=args.audit,
+              case_store=CaseStore(args.case_store, config, model))
     if args.command in {"analyze", "predict"}:
         summary = case["summary"]
         print(f"Imported {len(statements)} statements and verified {summary['verified_roots']} / "

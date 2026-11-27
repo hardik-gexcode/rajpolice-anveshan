@@ -209,3 +209,6 @@ def apply_model(model, risk):
         row["ml"] = {"synthetic_boost_score": float(probability),
                      "isolation_score": float(oddity), "thresholds": model["thresholds"],
                      "triage": bool(probability >= model["thresholds"]["gradient_boosting"])}
+        precision = model.get("precision_evaluation")
+        if precision:
+            row["ml"]["precision_first"] = bool(probability >= precision["validation"]["threshold"])

@@ -2,6 +2,14 @@
 
 An offline PS05 investigation workspace for Team AgniBytes. It normalizes bank statements, scores mule patterns with transaction evidence, traces reported UTRs under three accounting methods and links financial activity to passive infrastructure records.
 
+## Open the live workspace
+
+On Windows, install with `python -m pip install -e .`, then double-click `Start-Anveshan.cmd` or drop the organizer's ZIP onto it. When the console reports readiness, open `http://127.0.0.1:8000/`. Keep the console running. The workspace's **Case intake** screen imports a new PS05 ZIP and lets a reviewer reopen saved cases. **Model validation** shows the precision-first and standard queues. The Windows launcher listens only on loopback.
+
+For a quick synthetic check, choose UTR `999888777111` after importing the separate test ZIP. It records ₹25,000 from account `1000000001` to `1000000002`, then ₹20,000 onward to `1000000003`. The original organizer sample has UTR `626114130614` for ₹50,000 and infrastructure pivot `fintrade-max.com`.
+
+Case intake stores normalized evidence in `data/cases` by default. Set `--case-store` or `ANVESHAN_CASE_STORE` to choose a private persistent directory. Server deployment uses the configured reviewer credential for case intake and case selection.
+
 ## Open the sample in a browser
 
 Double-click the separate release file **Anveshan_PS05_Demo.html**. It contains its styles, scripts, normalized sample evidence and report downloads. For a new organizer-supplied bundle, generate another portable viewer after local setup:
@@ -33,6 +41,8 @@ python -m anveshan train --output artifacts/model.json --metrics artifacts/metri
 See the [evaluation workflow](docs/EVALUATION.md), [results](docs/RESULTS.md) and [requirements](REQUIREMENTS.md). All CLI paths accept absolute or relative values. Pass `--config` before the command to supply different settings.
 
 The case desk chart uses reported payments or the selected method's attributed movements, with H, D, W, M, 3M and Y ranges anchored to recorded activity. Point values are available by pointer or keyboard. The revised model prioritizes recall. The frozen original model is available at `models/synthetic-v1.json` for a more conservative triage option and reproducible comparison.
+
+Reproduce the precision-first policy with `python -m anveshan evaluate-precision --model models/synthetic.json --output artifacts/precision-evaluation.json`. The frozen threshold was selected on validation and then evaluated on a fresh synthetic cohort. See the held-out counts before choosing a queue.
 
 ## Architecture
 

@@ -180,6 +180,7 @@ def load_case(root, config, model=None, *, simulated=False, use_ncrp=True):
               "summary": _summary(claims, trails), "statements": entity, "parse_errors": errors,
               "transfer_count": len(events), "transfer_diagnostics": issues + order_issues,
               "ncrp_observation_count": len(observations),
+              "model_evaluation": model.get("precision_evaluation") if model else None,
               "risk": risk, "trails": trails, "infrastructure": infrastructure, "graph": graph,
               "cross_case": cross_case, "shared_infrastructure": shared_infra,
               "timeline": sorted(timeline, key=lambda item: (item["time"], item["kind"])),

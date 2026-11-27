@@ -1,5 +1,9 @@
 # Verification results
 
+## Live workspace and precision-first queue
+
+On 464 fresh synthetic accounts generated with seed 51723, the precision-first threshold scored **96.15% precision**, **30.49% recall**, **46.30% F1**, and **74.80% PR-AUC**. It produced 25 true positives and one false positive, and missed 57 positives. The same frozen model's standard threshold produced **49.36% precision**, **93.90% recall**, and **64.71% F1**. The ranking is identical for the two thresholds, so PR-AUC is shared. The validation threshold achieved 95% precision with 20 referrals before the fresh holdout was scored. These are synthetic results. Actual investigation accuracy requires independent labels from representative cases.
+
 ## Workspace and model update
 
 The same workspace now exports as a self-contained HTML file. Chromium opened the file directly with network requests blocked and exercised all six chart ranges, keyboard point inspection, both chart measures, statement pagination, graph filtering, tracing, drafts and PDF/XLSX downloads. The connected browser test also exercised statement upload and restricted simulated review through WSGI.

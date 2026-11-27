@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 from wsgiref.simple_server import WSGIServer, make_server
 
 from .evidence import audit
+from .case_store import CaseStore, switchboard
 from .ingest import parse_statement
 from .report import report_excel, report_pdf
 from .service import config_at, load_case, statement_table
@@ -37,7 +38,7 @@ class ThreadedServer(ThreadingMixIn, WSGIServer):
     daemon_threads = True
 
 def application(case, statements, *, analyst_password=None, reviewer_password=None, audit_path=None,
-                local_demo=False, review_secret=None):
+                local_demo=False, review_secret=None, case_store=None):
     if not local_demo and (not analyst_password or not reviewer_password):
         raise ValueError("Set distinct analyst and reviewer passwords for network deployment.")
     if reviewer_password and analyst_password == reviewer_password:
@@ -87,7 +88,8 @@ def application(case, statements, *, analyst_password=None, reviewer_password=No
                        ("Content-Security-Policy", CSP), ("X-Content-Type-Options", "nosniff"),
                        ("Referrer-Policy", "no-referrer"), *extra]
             start_response(f"{status} {HTTPStatus(status).phrase}", headers)
-            return [data]
+            # Bounded writes keep large case and report bodies responsive.
+            return (data[offset:offset + 16384] for offset in range(0, len(data), 16384))
         def record(action, **fields):
             audit(audit_path, {"time": datetime.now(timezone.utc).isoformat(), "role": role,
                                "action": action, **fields})
@@ -126,6 +128,8 @@ def application(case, statements, *, analyst_password=None, reviewer_password=No
             if statement is None:
                 return response({"error": "Statement unavailable."}, 404)
             record("read_statement", account=account)
+            if isinstance(statement, dict):
+                return response(statement)
             return response({"rows": statement_table(statement), "issues": statement.issues})
         if method == "POST" and path == "/api/preview":
             name = query.get("file", [""])[0]
@@ -182,7 +186,13 @@ def application(case, statements, *, analyst_password=None, reviewer_password=No
             return response(generate(public, ack, rule), mime=mime,
                             extra=(("Content-Disposition", f'attachment; filename="{name}"'),))
         return response({"error": "Page not found."}, 404)
-    return app
+    if case_store is None:
+        return app
+    def child(imported, tables, key):
+        signing_key = hmac.new(secret, key.encode(), sha256).hexdigest()
+        return application(imported, tables, analyst_password=analyst_password, reviewer_password=reviewer_password,
+                           audit_path=audit_path, local_demo=local_demo, review_secret=signing_key)
+    return switchboard(app, role_for, case_store, child)
 
 def from_env():
     root = os.environ.get("ANVESHAN_DATA")
@@ -196,16 +206,17 @@ def from_env():
     audit_path.parent.mkdir(parents=True, exist_ok=True)
     return application(case, statements, analyst_password=os.environ.get("ANVESHAN_ANALYST_PASSWORD"),
                        reviewer_password=os.environ.get("ANVESHAN_REVIEWER_PASSWORD"), audit_path=audit_path,
-                       review_secret=os.environ.get("ANVESHAN_REVIEW_SECRET"))
+                       review_secret=os.environ.get("ANVESHAN_REVIEW_SECRET"),
+                       case_store=CaseStore(os.environ.get("ANVESHAN_CASE_STORE", audit_path.parent / "cases"), config, model))
 
-def serve(case, statements, host, port, *, audit_path=None):
+def serve(case, statements, host, port, *, audit_path=None, case_store=None):
     local = host in {"127.0.0.1", "localhost"}
     path = Path(audit_path) if audit_path else None
     if path:
         path.parent.mkdir(parents=True, exist_ok=True)
     app = application(case, statements, local_demo=local, audit_path=path,
                       analyst_password=os.environ.get("ANVESHAN_ANALYST_PASSWORD"),
-                      reviewer_password=os.environ.get("ANVESHAN_REVIEWER_PASSWORD"))
+                      reviewer_password=os.environ.get("ANVESHAN_REVIEWER_PASSWORD"), case_store=case_store)
     with make_server(host, port, app, server_class=ThreadedServer) as server:
         print(f"Anveshan available at http://{host}:{server.server_port}", flush=True)
         server.serve_forever()

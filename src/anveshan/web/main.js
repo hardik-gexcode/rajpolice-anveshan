@@ -5,6 +5,7 @@ const nav = [
   ["home","⌂","Home"],["desk","▣","Case desk"],["statements","▤","Statements"],
   ["risk","◈","Mule risk"],["trail","↗","Money trail"],["infra","◎","Infrastructure"],
   ["joint","⌘","Joint graph"],["requests","≡","Lawful requests"],["report","⇩","Case report"]
+  ,["intake","↥","Case intake"],["validation","◩","Model validation"]
 ];
 const state = {data:null, tab:"desk", ack:"", rule:"FIFO", account:"", utr:"", q:"", page:0,
   activityRange:"3M", activityMeasure:"payments", portable:false, preview:null, statements:new Map(), restricted:null, focus:"", layers:new Set(["money","infrastructure","bridge","cross-case","pending"])};
@@ -110,16 +111,17 @@ function statements() {
 }
 function risk(){
   const colors={High:"red",Medium:"orange",Watch:"ochre",Low:"green"};
-  const rows=state.data.risk.filter(r=>ok(r.account,r.owner,r.bank,...r.signals.map(s=>s.code)));
+  const rows=state.data.risk.filter(r=>(!state.priorityOnly||r.ml?.precision_first)&&ok(r.account,r.owner,r.bank,...r.signals.map(s=>s.code)));
   return page("Mule risk board","Review account scores and the source transactions behind each flag.")+
     panel("Account evidence",table(["Account","Rule score","Triggered evidence","Model triage"],rows.map(r=>[
       " <strong>"+esc(r.owner||r.bank)+"</strong><br>"+code(r.account)+"<br>"+small(r.bank),
       `<meter min="0" max="100" value="${r.score}" aria-label="Rule score"></meter> ${r.score} / 100<br>${pill(r.band,colors[r.band])}`,
       r.signals.length?`<details><summary>${esc(r.signals.map(s=>s.code).join(", "))}</summary>${r.signals.map(s=>`<div class="detail-row">
         <strong>${esc(s.code)} +${s.weight}</strong><p>${esc(s.description)}</p>${small(nice(s.basis))}<br>${small(s.evidence.join(" · "))}</div>`).join("")}</details>`:small("No rule triggered."),
-      r.ml?pill(r.ml.triage?"Review suggested":"Below threshold",r.ml.triage?"ochre":"")+"<br>"+
+      r.ml?pill(r.ml.precision_first?"Precision-first":r.ml.triage?"Review suggested":"Below threshold",r.ml.triage?"ochre":"")+"<br>"+
         small("Boost "+r.ml.synthetic_boost_score.toFixed(3)+" · anomaly "+r.ml.isolation_score.toFixed(3)):small("Rules only")
-    ])),"Scores support triage. The baseline was evaluated on independent synthetic cases.");
+    ])),"Scores support triage. The baseline was evaluated on independent synthetic cases.",
+    state.data.model_evaluation?filter("Precision-first only","priority","",Boolean(state.priorityOnly)):"");
 }
 function graphShell(name) {
   return `<div class="graph-tools">${btn("−","zoom","out")}${btn("+","zoom","in")}${btn("Reset view","zoom","reset")}</div>
@@ -216,7 +218,30 @@ function report(){
       [code(e.id),esc(e.source),code(e.sha256),code(e.chain)])),"Source files are linked by SHA-256.",
       state.data.evidence_chain_valid?pill("Chain verified","green"):pill("Review chain","red"))}</div>`;
 }
-const views={home,desk,statements,risk,trail,infra,joint,requests,report};
+function intake(){
+  const workspace=state.workspace;
+  if(!workspace?.can_import)return page("Case intake","A reviewer can import a PS05 evidence bundle in the live workspace.")+
+    blank(state.portable?"Open the live workspace to submit files.":"Sign in with reviewer access to import a case.");
+  return page("Case intake","Import a PS05 ZIP to normalize statements, trace UTRs and score accounts.")+
+    panel("Import evidence",'<form id="case-upload" class="stack"><label for="case-zip">Case ZIP</label><input id="case-zip" name="bundle" type="file" accept=".zip,application/zip" required><p class="secondary">Use the organizer’s synthetic evidence bundle. Maximum 64 MB.</p><div class="actions"><button class="action primary" type="submit">Import and analyze</button></div><p id="intake-status" role="status"></p></form>')+
+    '<div class="mt">'+panel("Saved workspaces",table(["Workspace",""],[
+      [workspace.selected?"Sample case":"Sample case · open",btn("Open","workspace","")],
+      ...workspace.cases.map(item=>[code(item.label)+(item.id===workspace.selected?" · open":""),btn("Open","workspace",item.id)])
+    ]))+'</div>';
+}
+function validation(){
+  const result=state.data.model_evaluation;
+  const pct=value=>(100*value).toFixed(2)+"%";
+  if(!result)return page("Model validation","Load the current trained model to see its evaluated operating points.");
+  const rows=[["Precision-first",result.precision_first],["Standard review",result.standard]].map(([name,row])=>
+    [name,pct(row.precision),pct(row.recall),pct(row.f1),pct(row.pr_auc_average_precision),
+      row.confusion[1][1]+" true / "+row.confusion[0][1]+" false",row.confusion[1][0]]);
+  return page("Model validation","Compare the two queue thresholds on the same "+result.standard.count+" held-out synthetic accounts.")+
+    panel("Held-out results",table(["Queue","Precision","Recall","F1","PR-AUC","Referred","Missed positives"],rows),
+    "The precision-first threshold was selected on validation before evaluating the holdout.")+
+    '<div class="mt">'+panel("Review both queues",blank("Precision-first is for a smaller review queue. Standard review covers more positives. Labels from your actual investigations are needed to estimate operational precision."),"",btn("Open mule risk","go","risk"))+'</div>';
+}
+const views={home,desk,statements,risk,trail,infra,joint,requests,report,intake,validation};
 const shades={money:"#bc4c21",infrastructure:"#236654",bridge:"#93670a","cross-case":"#624c85",pending:"#77867d"};
 function drawGraph(){
   const canvas=$("#graph")||$("#hero-graph");
@@ -322,7 +347,7 @@ function render(){
   if(!state.data)return;
   while(portableUrls.length)URL.revokeObjectURL(portableUrls.pop());
   resize?.disconnect();activityResize?.disconnect();graphZoom=null;
-  $("#navigation").innerHTML=nav.map(([k,i,t],n)=>(n===2?'<span class="nav-heading">Evidence</span>':n===7?'<span class="nav-heading">Review</span>':"")+
+  $("#navigation").innerHTML=nav.filter(([k])=>k!=="intake"||state.workspace).map(([k,i,t],n)=>(n===2?'<span class="nav-heading">Evidence</span>':n===7?'<span class="nav-heading">Review</span>':"")+
     `<a class="nav-link" href="#${k}"${state.tab===k?' aria-current="page"':""}><span class="nav-icon" aria-hidden="true">${i}</span>${t}</a>`).join("");
   $("#scope").innerHTML=`<select id="ack" aria-label="Complaint scope">${options([["","All complaints"],...state.data.case_metadata.map(c=>[c.ack,c.ack])],state.ack)}</select>`;
   $("#content").innerHTML=views[state.tab]();
@@ -342,6 +367,27 @@ function route(){
   render();if(state.tab==="statements")fillStatement();
 }
 window.addEventListener("hashchange",()=>{route();window.scrollTo(0,0);});
+document.addEventListener("submit",async e=>{
+  if(e.target.id!=="case-upload")return;
+  e.preventDefault();
+  const file=$("#case-zip").files[0];
+  if(!file)return;
+  const status=$("#intake-status"), control=e.target.querySelector("button");
+  control.disabled=true;
+  status.textContent="Processing statements and matching transfers. Scanned PDFs can take a minute.";
+  try{
+    await get("/api/case-intake",{method:"POST",headers:{"Content-Type":"application/zip","X-Anveshan-Intake":"1"},
+      body:file,signal:AbortSignal.timeout(240000)});
+    await openWorkspace();
+  }catch(error){status.textContent=error.message;control.disabled=false;}
+});
+async function openWorkspace(){
+  state.ack="";state.rule="FIFO";state.utr="";state.q="";state.focus="";state.preview=null;state.restricted=null;
+  state.statements.clear();
+  $("#search").value="";
+  history.replaceState(null,"","#desk");
+  await boot();
+}
 document.addEventListener("input",e=>{if(e.target.id==="search"){state.q=e.target.value.trim().toLowerCase();state.page=0;render();}});
 document.addEventListener("change",async e=>{
   const v=e.target.value;
@@ -393,7 +439,13 @@ document.addEventListener("click",async e=>{
   if(action==="page"){state.page=Math.max(0,state.page+Number(value));render();return;}
   if(action==="preview-close"){state.preview=null;state.page=0;render();return;}
   if(action==="retry"){boot();return;}
+  if(action==="priority"){state.priorityOnly=!state.priorityOnly;render();return;}
   try{
+    if(action==="workspace"){
+      await get("/api/case-select",{method:"POST",headers:{"Content-Type":"application/json","X-Anveshan-Intake":"1"},
+        body:JSON.stringify({id:value})});
+      await openWorkspace();
+    }
     if(action==="copy"){await copyText(document.getElementById(value).textContent);notify("Draft copied.");}
     if(action==="restricted"){state.restricted=await(await get("/api/restricted")).json();render();}
   }catch(error){notify(error.message);}
@@ -548,17 +600,19 @@ async function boot(){
       $(".sidebar-foot small").textContent="Offline sample workspace";
     }else{
       if(location.protocol==="file:"){
-        $("#content").innerHTML=page("Open a case workspace","This file is part of the application source.")+
-          blank("Open the packaged Anveshan_PS05_Demo.html directly, or use the serve command in README.md to load your own evidence.");
+        $("#content").innerHTML=page("Open the live workspace","Start Anveshan with Start-Anveshan.cmd, then open the local workspace.")+
+          '<a class="action primary" href="http://127.0.0.1:8000/">Open live Anveshan ↗</a>';
         return;
       }
+      state.workspace=await get("/api/workspace").then(response=>response.json()).catch(()=>null);
       state.data=await(await get("/api/case")).json();
     }
     state.account=Object.keys(state.data.statements)[0]||"";
     route();
   }catch(error){
     $("#content").innerHTML=page("Case could not load",error.message)+
-      (location.protocol==="file:"?"":btn("Try again","retry","",true));
+      (location.protocol==="file:"?"":btn("Try again","retry","",true)+
+      (state.workspace?.can_import?btn("Return to sample","workspace"):""));
   }
 }
 boot();
