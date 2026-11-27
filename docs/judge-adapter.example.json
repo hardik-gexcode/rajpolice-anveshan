@@ -1,0 +1,15 @@
+{
+  "format": "xlsx",
+  "tables": [
+    {
+      "name": "Risk",
+      "source": "account_risk",
+      "fields": {
+        "Account": "account",
+        "Risk score": "score",
+        "Band": "band",
+        "Flags": {"from": "signals", "convert": "signal_names"}
+      }
+    }
+  ]
+}

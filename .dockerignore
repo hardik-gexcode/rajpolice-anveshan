@@ -1,0 +1,10 @@
+.git
+.venv
+.env
+data
+99_answer_key
+artifacts
+**/__pycache__
+.ipynb_checkpoints
+dist
+build

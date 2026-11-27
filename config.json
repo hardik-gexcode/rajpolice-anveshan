@@ -1,0 +1,17 @@
+{
+  "seed": 5026,
+  "rules": {
+    "rapid_min_rupees": 10000, "rapid_fraction": 0.70, "rapid_minutes": 60,
+    "small_credit_rupees": 10000, "fanin_count": 5, "round_min_rupees": 50000,
+    "round_increment_rupees": 10000, "round_count": 2, "dormant_days": 90,
+    "dormant_min_rupees": 50000, "fanout_count": 3, "fanout_minutes": 15,
+    "repeat_count": 2, "cashout_minutes": 60, "exit_min_rupees": 250000,
+    "weights": {"RAPID":25,"FANIN":15,"ROUND":15,"DORMANT":20,"FANOUT":15,"REPEAT":10,"CASHOUT":15,"CONVERGE":20,"EXIT":20},
+    "watch":20, "medium":40, "high":60
+  },
+  "ml": {
+    "case_count": 120, "train_fraction": 0.6, "validation_fraction": 0.2,
+    "boost_rounds": 55, "learning_rate": 0.18, "isolation_trees": 48,
+    "isolation_sample": 96
+  }
+}

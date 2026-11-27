@@ -1,0 +1,11 @@
+{
+  "tables": [
+    {
+      "name": "Risk",
+      "prediction_table": "Risk",
+      "answer_table": "Risk",
+      "keys": ["Account"],
+      "columns": ["Risk score", "Band"]
+    }
+  ]
+}

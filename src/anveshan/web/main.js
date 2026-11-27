@@ -1,0 +1,389 @@
+"use strict";
+
+const $ = (selector) => document.querySelector(selector);
+const nav = [
+  ["home","⌂","Home"],["desk","▣","Case desk"],["statements","▤","Statements"],
+  ["risk","◈","Mule risk"],["trail","↗","Money trail"],["infra","◎","Infrastructure"],
+  ["joint","⌘","Joint graph"],["requests","≡","Lawful requests"],["report","⇩","Case report"]
+];
+const state = {data:null, tab:"desk", ack:"", rule:"FIFO", account:"", utr:"", q:"", page:0,
+  preview:null, statements:new Map(), restricted:null, focus:"", layers:new Set(["money","infrastructure","bridge","cross-case","pending"])};
+const fmt = new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2,minimumFractionDigits:0});
+const dates = new Intl.DateTimeFormat("en-IN",{dateStyle:"medium",timeZone:"Asia/Kolkata"});
+const clock = new Intl.DateTimeFormat("en-IN",{timeStyle:"short",timeZone:"Asia/Kolkata"});
+const esc = v => String(v ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const rs = value => fmt.format((value || 0) / 100);
+const when = (time, precision) => time ? dates.format(new Date(time)) + (precision === "date" ? " · date only" : " · "+clock.format(new Date(time))+" IST") : "Unavailable";
+const ok = (...values) => !state.q || values.some(v=>String(v??"").toLowerCase().includes(state.q));
+const scoped = x => !state.ack || !x.ack || x.ack === state.ack;
+const claims = () => state.data.claims.filter(scoped);
+const label = a => state.data.statements[a]?.owner || a;
+const nice = v => String(v??"").replaceAll("_"," ").toLowerCase().replace(/^\w/,c=>c.toUpperCase());
+const code = v => `<span class="mono">${esc(v)}</span>`;
+const small = v => `<small>${esc(v)}</small>`;
+const pill = (v,k="") => `<span class="pill ${k}">${esc(v)}</span>`;
+const blank = v => `<p class="empty">${esc(v)}</p>`;
+const btn = (t,a,v="",p=false) => `<button type="button" class="action${p?" primary":""}" data-action="${a}" data-value="${esc(v)}">${esc(t)}</button>`;
+const options = (items,v) => items.map(([a,b])=>`<option value="${esc(a)}"${a===v?" selected":""}>${esc(b)}</option>`).join("");
+const table = (heads,rows) => rows.length ? `<div class="table-wrap"><table><thead><tr>${heads.map(h=>`<th scope="col">${esc(h)}</th>`).join("")}</tr></thead>
+  <tbody>${rows.map(row=>`<tr>${row.map(x=>`<td>${x}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : blank("No records match this view.");
+const panel = (t,body,subtitle="",extra="") => `<section class="panel"><header class="panel-head"><div><h2>${esc(t)}</h2>${subtitle?`<p class="secondary">${esc(subtitle)}</p>`:""}</div>${extra}</header>${body}</section>`;
+const page = (t,sub,extra="") => `<div class="page-head"><div><h1>${esc(t)}</h1><p>${esc(sub)}</p></div>${extra}</div>`;
+const metric = (t,v,sub) => `<article class="metric"><span>${esc(t)}</span><b>${esc(v)}</b><small>${esc(sub)}</small></article>`;
+const filter = (t,a,v,on) => `<button class="filter" type="button" data-action="${a}" data-value="${esc(v)}" aria-pressed="${on}">${esc(t)}</button>`;
+const methods = () => `<div class="pills" aria-label="Tracing method">${[["FIFO","FIFO"],["LIFO","LIFO"],["PRO","Pro rata"]].map(([k,v])=>filter(v,"rule",k,state.rule===k)).join("")}</div>`;
+const refs = v => esc(Array.isArray(v)?v.join(" · "):v);
+let resize, graphZoom, toastTimer;
+function notify(message) {
+  const el=$("#toast");el.textContent=message;el.classList.add("show");
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove("show"),4500);
+}
+async function get(url, args) {
+  const response=await fetch(url,args);
+  if (!response.ok) {
+    const info=await response.json().catch(()=>({}));
+    throw new Error(info.error || "Request failed ("+response.status+")");
+  }
+  return response;
+}
+function hero(title, copy, kicker, extra="") {
+  return `<section class="hero"><div><p class="eyebrow">${esc(kicker)}</p><h1>${esc(title)}</h1><p>${esc(copy)}</p>${extra}</div>
+    <canvas id="hero-graph" role="img" aria-label="Illustration of evidence links"></canvas></section>`;
+}
+function home() {
+  return hero("Follow the money. Find the infrastructure.","Trace reported payments and inspect evidence behind each link.",
+    "Anveshan / PS05",btn("Open case desk","go","desk",true));
+}
+function desk() {
+  const data=state.data, subject=data.case_metadata.find(c=>c.ack===state.ack), scope=claims();
+  const summary={}; const totals=[];
+  for (const [rule,run] of Object.entries(data.trails)) {
+    let sum=0;
+    for (const root of run.roots.filter(scoped)) for (const [a,amount] of Object.entries(root.held)) {
+      (summary[a] ??= {FIFO:0,LIFO:0,PRO:0})[rule]+=amount;sum+=amount;
+    }
+    totals.push(sum);
+  }
+  const rank=Object.entries(summary).map(([a,v])=>[a,Math.min(...Object.values(v)),Math.max(...Object.values(v))])
+    .filter(([a])=>ok(a,label(a))).sort((a,b)=>b[1]-a[1]||b[2]-a[2]);
+  const linked=new Set(data.trails.FIFO.edges.filter(scoped).flatMap(e=>[e.sender,e.receiver]).filter(a=>data.statements[a]));
+  const timeline=data.timeline.filter(e=>scoped(e)&&ok(e.label,e.kind,e.ack));
+  const events=state.q ? timeline.slice(0,12) : [
+    ...timeline.filter(e=>e.kind==="registration"&&(!subject||subject.domains.includes(e.label))).slice(0,3),
+    ...timeline.filter(e=>e.kind==="complaint_payment").slice(0,4)
+  ].sort((a,b)=>a.time.localeCompare(b.time));
+  const chronology=events.length ? `<div class="timeline">${events.map(e=>`<article><span class="marker ${e.kind==="registration"?"infra":""}"></span>
+    <time datetime="${esc(e.time)}">${esc(dates.format(new Date(e.time)))}</time><div><strong>${esc(e.label)}</strong>${small(nice(e.kind))}</div></article>`).join("")}</div>` : blank("No timeline results.");
+  return hero(subject?.description||"Follow the evidence.","Trace reported payments, compare the funds held across three methods and review related infrastructure.",subject?.ack||"Case desk")+
+    `<div class="cards">${metric("Reported loss",rs(scope.reduce((a,b)=>a+b.amount,0)),"From the complaint records")}
+    ${metric("Verified UTRs",data.trails.FIFO.roots.filter(scoped).length+" / "+scope.length,"Matched to statement debits")}
+    ${metric("Accounts in trace",linked.size,"Observed statements")}
+    ${metric("Estimated funds held",rs(Math.min(...totals))+" – "+rs(Math.max(...totals)),"Range across three tracing rules")}</div>
+    <div class="split">${panel("Hold-first list",table(["Account","Estimated range",""],rank.slice(0,9).map(([a,l,h])=>[
+      " <strong>"+esc(label(a))+"</strong><br>"+code(a),`<span class="amount">${rs(l)} – ${rs(h)}</span>`,btn("Draft request","account-request",a)])),
+      "Ranked by the amount held under every tracing rule.")}
+    ${panel("Case timeline",chronology,"Registration and payment evidence in IST.")}</div>
+    <div class="mt">${panel("Complaint register",table(["Acknowledgement","Reported payments","Domains",""],
+      data.case_metadata.filter(scoped).filter(x=>ok(x.ack,x.description,...x.domains)).map(x=>[
+      code(x.ack)+"<br>"+small(x.description),data.claims.filter(c=>c.ack===x.ack).length,refs(x.domains),btn("Open","ack",x.ack)])))}</div>`;
+}
+function statements() {
+  const list=Object.values(state.data.statements), current=state.data.statements[state.account];
+  const data=state.preview||state.statements.get(state.account);
+  const rows=(data?.rows||[]).filter(r=>ok(r.account,r.utr,r.counterparty,r.narration,r.source));
+  const size=30, selected=Math.min(state.page,Math.max(0,Math.ceil(rows.length/size)-1));
+  const select=`<div class="actions"><select id="account" aria-label="Select statement">${options(list.map(x=>[x.account,x.bank+" · "+x.account]),state.account)}</select>
+    <label class="file-label" for="file">Preview a statement</label><input type="file" id="file" accept=".pdf,.xlsx,.csv" hidden></div>`;
+  let content=blank("Loading statement data…");
+  if(data) content=`<div class="pills">${pill(data.rows.length+" rows")}${pill(data.issues.length?data.issues.length+" review flags":"Balances reconciled",data.issues.length?"ochre":"green")}</div>
+    ${data.issues.length?`<details class="mt"><summary>Review source rows</summary><pre>${esc(data.issues.join("\n"))}</pre></details>`:""}
+    <div class="mt">${table(["IST","Entry","Gross","Balance","Counterparty","UTR","Source"],rows.slice(selected*size,(selected+1)*size).map(r=>[
+      esc(when(r.time,r.precision)),pill(r.direction,r.direction==="CR"?"green":"orange"),rs(r.amount_paise),rs(r.balance_paise),
+      esc(r.counterparty)+"<br>"+small(r.narration),code(r.utr||"—"),small(r.source)+"<br>"+small(r.field_confidence.amount)]))}</div>
+    ${rows.length>size?`<div class="actions mt">${selected>0?btn("Previous","page","-1"):""}${small("Page "+(selected+1)+" of "+Math.ceil(rows.length/size))}
+      ${(selected+1)*size<rows.length?btn("Next","page","1"):""}</div>`:""}`;
+  return page("Bank statements","Inspect normalized rows, balances and source evidence.",select)+
+    panel(state.preview?"Upload preview · "+state.preview.bank:current?.owner||"Normalized statement",content,
+      state.preview?"Load a case bundle to include this statement in a trace.":current?.source||"",state.preview?btn("Close preview","preview-close"):"")+
+    (state.data.parse_errors.length?`<div class="mt">${panel("Import warnings",`<pre>${esc(state.data.parse_errors.map(e=>e.file+" · "+e.error).join("\n"))}</pre>`)}</div>`:"");
+}
+function risk(){
+  const colors={High:"red",Medium:"orange",Watch:"ochre",Low:"green"};
+  const rows=state.data.risk.filter(r=>ok(r.account,r.owner,r.bank,...r.signals.map(s=>s.code)));
+  return page("Mule risk board","Review account scores and the source transactions behind each flag.")+
+    panel("Account evidence",table(["Account","Rule score","Triggered evidence","Model triage"],rows.map(r=>[
+      " <strong>"+esc(r.owner||r.bank)+"</strong><br>"+code(r.account)+"<br>"+small(r.bank),
+      `<meter min="0" max="100" value="${r.score}" aria-label="Rule score"></meter> ${r.score} / 100<br>${pill(r.band,colors[r.band])}`,
+      r.signals.length?`<details><summary>${esc(r.signals.map(s=>s.code).join(", "))}</summary>${r.signals.map(s=>`<div class="detail-row">
+        <strong>${esc(s.code)} +${s.weight}</strong><p>${esc(s.description)}</p>${small(nice(s.basis))}<br>${small(s.evidence.join(" · "))}</div>`).join("")}</details>`:small("No rule triggered."),
+      r.ml?pill(r.ml.triage?"Review suggested":"Below threshold",r.ml.triage?"ochre":"")+"<br>"+
+        small("Boost "+r.ml.synthetic_boost_score.toFixed(3)+" · anomaly "+r.ml.isolation_score.toFixed(3)):small("Rules only")
+    ])),"Scores support triage. The baseline was evaluated on independent synthetic cases.");
+}
+function graphShell(name) {
+  return `<div class="graph-tools">${btn("−","zoom","out")}${btn("+","zoom","in")}${btn("Reset view","zoom","reset")}</div>
+    <canvas id="graph" class="graph" tabindex="0" aria-label="${esc(name)} graph"></canvas>
+    <div class="graph-legend"><span>Orange · money</span><span>Green · infrastructure</span><span>Gold · bridge</span><span>Violet · cross-case</span><span>Dashed grey · pending</span></div>`;
+}
+function trailData() {
+  return state.data.trails[state.rule].edges.filter(e=>scoped(e)&&e.victim_utr===state.utr&&ok(e.victim_utr,e.transfer_utr,e.sender,e.receiver,e.kind,label(e.sender),label(e.receiver)));
+}
+function trail(){
+  const available=claims();
+  if(!available.some(c=>c.utr===state.utr))state.utr=[...available].sort((a,b)=>b.amount-a.amount)[0]?.utr||"";
+  const edges=trailData(), focus=state.data.trails[state.rule].roots.find(r=>scoped(r)&&r.victim_utr===state.utr);
+  const held=Object.entries(focus?.held||{}), terminal=Object.entries(focus?.terminal||{});
+  const amount=rows=>rows.reduce((sum,[,value])=>sum+value,0);
+  const select=`<select id="utr" aria-label="Victim UTR">${options(available.map(c=>[c.utr,c.utr+" · "+rs(c.amount)]),state.utr)}</select>`;
+  return page("Money trail","Replay statement-led movements from a reported UTR.",select)+
+    `<div class="cards">${metric("Reported amount",rs(focus?.reported_paise),"Victim payment")}
+     ${metric("Held under this rule",rs(amount(held)),state.rule+" attribution")}
+     ${metric("Last observed movements",rs(amount(terminal)),"Outside the traced ledger")}
+     ${metric("Allocation entries",edges.length,"Includes split lots")}</div>
+    ${panel("Fund movement",methods()+graphShell("Money trail")+`<p id="graph-detail" class="callout">Select a node for held funds and dwell time.</p>`,
+       "Line width represents attributed funds. Drag to pan or use zoom controls.")}
+    <div class="split mt">${panel("Funds still held",table(["Account","Estimated balance"],held.map(([a,v])=>[code(a),rs(v)])))}
+     ${panel("Terminal movements",table(["Observed type","Attributed amount"],terminal.map(([a,v])=>[esc(nice(a)),rs(v)])))}</div>
+    <div class="mt">${panel("Hop evidence",table(["Hop","Sender","Recipient","Traced","IST / transfer UTR","Provenance"],edges.map(e=>[
+      e.layer,code(e.sender),code(e.receiver)+"<br>"+small(nice(e.kind)),rs(e.traced_paise)+"<br>"+small("of "+rs(e.gross_paise)),
+      esc(when(e.time,e.precision))+"<br>"+code(e.transfer_utr||"—"),`<details><summary>Source</summary><p>${refs(e.evidence)}</p>${small(nice(e.strength))}</details>`
+    ])))}</div>`;
+}
+
+function infra(){
+  const d=state.data.infrastructure;
+  const domains=Object.entries(d.domains).filter(([n,r])=>ok(n,JSON.stringify(r),JSON.stringify(d.dns[n]))).map(([name,r])=>{
+    const registrar=d.graph.find(e=>e.from==="domain:"+name&&e.relation==="registered_via_registrar");
+    const stamp=(r.events||[]).map(e=>small(nice(e.eventAction)+" · "+e.eventDate)).join("<br>");
+    return panel(name,stamp+`<p class="secondary">Registrar · ${esc(registrar?.to.split(":").slice(1).join(":")||"Unavailable")}</p>
+      <details class="mt"><summary>DNS records and RDAP source</summary><pre>${esc(JSON.stringify(d.dns[name]||{},null,2))}</pre>${small(name+".json")}</details>`);
+  }).join("");
+  const ips=table(["Address","Ownership","Region","Reverse DNS","Indicator"],d.ips.filter(r=>ok(...Object.values(r))).map(r=>
+    [code(r.ip),esc(r.org)+"<br>"+small("AS "+r.asn+" · "+r.type),esc(r.region),code(r.reverse_dns),esc(r.anon_flag||"—")+"<br>"+small(r.note)]));
+  const history=table(["Name","Type","Value","Observation interval"],d.history.filter(r=>ok(...Object.values(r))).map(r=>
+    [code(r.name),esc(r.type),code(r.value),esc(r.first_seen+" – "+r.last_seen)+"<br>"+small(r.note)]));
+  const pivots=d.pivots.filter(r=>ok(...Object.values(r))).map(r=>`<div class="list-card"><strong>${esc(r.domain)}</strong><p class="secondary">Shared certificate with ${esc(r.via)} · ${refs(r.evidence)}</p></div>`).join("");
+  return page("Infrastructure","Review offline registry, DNS, certificates and network observations.",pill(d.snapshot?"Snapshot "+d.snapshot.slice(0,10):"No snapshot","green"))+
+    `<p class="callout">${esc(d.limitations)}</p><div class="domain-list mt">${domains||blank("No matching domain records.")}</div>
+    <div class="split mt">${panel("IP and hosting intelligence",ips)}${panel("Certificate pivots",pivots||blank("No matching certificate leads."))}</div>
+    <div class="mt">${panel("Passive DNS history",history)}</div>
+    <div class="split mt">${panel("Certificate log",table(["Certificate","Logged UTC","SAN names"],d.certificates.filter(r=>ok(...Object.values(r))).map(r=>[
+      code(r.crtsh_id)+"<br>"+small(r.issuer),esc(r.logged_at),esc(r.san_names.replaceAll(";"," · "))])))}
+    ${panel("Discovered subdomains",table(["Name","Snapshot answer","Source"],d.subdomains.filter(r=>ok(...Object.values(r))).map(r=>[
+      code(r.subdomain+"."+r.domain),code(r.resolves_to),small(r.evidence)])))}</div>
+    <div class="mt">${panel("Payment-window correlation",table(["UTR","IST","Domain / IP","Source"],d.history_matches.filter(r=>scoped(r)&&ok(...Object.values(r))).map(r=>
+      [code(r.utr),esc(when(r.utc,"minute")),code(r.name)+"<br>"+code(r.value),refs(r.evidence)])))}</div>`;
+}
+function relationships(){
+  const d=state.data.graph.filter(r=>scoped(r)&&state.layers.has(r.layer));
+  if(state.focus&&!state.q)return d.filter(r=>r.from===state.focus||r.to===state.focus);
+  if(state.q)return d.filter(r=>ok(r.from,r.to,r.relation));
+  const order={bridge:0,"cross-case":1,infrastructure:2,money:3,pending:4};
+  return d.sort((a,b)=>order[a.layer]-order[b.layer]);
+}
+function joint(){
+  const enabled={money:"Money",infrastructure:"Infrastructure",bridge:"Bridges","cross-case":"Cross-case",pending:"Pending legal"};
+  const links=relationships();
+  return page("Joint relationship graph","Follow evidence links between complaints, payments and infrastructure.")+
+    panel("Case relationships",`<div class="pills">${Object.entries(enabled).map(([k,v])=>filter(v,"layer",k,state.layers.has(k))).join("")}
+      ${state.focus?btn("Clear node focus","unfocus"):""}</div>${graphShell("Joint relationship")}
+      <p class="callout" id="graph-detail">${state.focus?esc(state.focus)+" · ":""}Showing ${Math.min(links.length,46)} of ${links.length} relationships. Select a node to focus.</p>`)+
+    `<div class="mt">${panel("Shared accounts",table(["Account","Related complaints"],state.data.cross_case.filter(x=>ok(x.account,label(x.account),x.acknowledgements))
+      .map(r=>[code(r.account),refs(r.acknowledgements)])))}</div>
+    <div class="mt">${panel("Shared infrastructure",table(["Address","Related complaints","Status"],state.data.shared_infrastructure.filter(x=>ok(...Object.values(x)))
+      .map(r=>[code(r.ip),refs(r.acknowledgements),esc(r.strength)])))}</div>`;
+}
+function requests(){
+  const records=[...state.data.drafts,...(state.restricted?.drafts||[])].filter(r=>scoped(r)&&ok(r.kind,r.holder,r.body));
+  const content=records.map((r,i)=>`<div class="list-card"><details><summary>${esc(r.holder+" · "+nice(r.kind))}</summary>
+    <pre id="draft-${i}">${esc(r.body)}</pre><div class="mt">${btn("Copy draft","copy","draft-"+i)}</div></details></div>`).join("");
+  const privateReview=state.data.reviewer&&state.data.restricted_available?`<div class="mt">${panel("Simulated lawful response review",
+    state.restricted?table(["Account","IP / port","Exact IST","Status","Evidence"],state.restricted.cgnat.map(r=>
+      [code(r.account),code(r.ip+":"+(r.port??"?")),esc(r.ist),esc(nice(r.match)),refs(r.evidence)])):blank("Open the supplied simulated responses in reviewer mode."),
+    "Restricted synthetic exhibits.",state.restricted?"":btn("Open simulated replies","restricted"))}</div>`:"";
+  return page("Lawful requests","Review and copy information-request drafts for the relevant record holder.")+
+    panel("Request drafts",content||blank("No drafts match the selection."))+privateReview;
+}
+function report(){
+  const controls=state.data.reviewer?`<label class="secondary"><input id="confirm" type="checkbox"> I reviewed the selected complaint and tracing method.</label>
+    <div class="actions mt" id="report-downloads"><button type="button" class="action primary" disabled>Download PDF</button>
+      <button type="button" class="action" disabled>Download Excel</button></div>`:blank("A reviewer must approve report downloads.");
+  return page("Case report","Review findings, tracing assumptions and source exhibits before export.")+
+    `<div class="split">${panel("Export report",methods()+`<div class="mt">${controls}</div>`,state.ack?"Complaint "+state.ack:"All supplied complaints")}
+    ${panel("Review notes",`<p class="secondary">${esc(state.data.infrastructure.limitations)}</p><p class="secondary mt">Compare all three methods and review date-only records before interpreting held balances.</p>`)}</div>
+    <div class="mt">${panel("Evidence ledger",table(["Exhibit","Source","SHA-256","Chain"],state.data.evidence.filter(e=>ok(e.id,e.source,e.sha256)).map(e=>
+      [code(e.id),esc(e.source),code(e.sha256),code(e.chain)])),"Source files are linked by SHA-256.",
+      state.data.evidence_chain_valid?pill("Chain verified","green"):pill("Review chain","red"))}</div>`;
+}
+const views={home,desk,statements,risk,trail,infra,joint,requests,report};
+const shades={money:"#bc4c21",infrastructure:"#236654",bridge:"#93670a","cross-case":"#624c85",pending:"#77867d"};
+function drawGraph(){
+  const canvas=$("#graph")||$("#hero-graph");
+  if(!canvas)return;
+  const hero=canvas.id==="hero-graph";
+  const fixed={"Victim UTR":[.10,.69],"First recipient":[.32,.63],"Other accounts":[.60,.78],"Cash exit":[.87,.71],
+    "Reported domain":[.43,.25],"Historical IP":[.66,.26],"Linked complaint":[.89,.31]};
+  const trailRows=state.tab==="trail"?trailData():[];
+  let edges;
+  if(hero) edges=[["Victim UTR","First recipient","money"],["First recipient","Other accounts","money"],["Other accounts","Cash exit","money"],
+    ["First recipient","Reported domain","bridge"],["Reported domain","Historical IP","infrastructure"],["Historical IP","Linked complaint","cross-case"]]
+    .map(([from,to,layer])=>({from,to,layer}));
+  else if(state.tab==="trail"){
+    const grouped=new Map();
+    for(const e of trailRows){
+      const key=e.sender+"|"+e.receiver;
+      if(grouped.has(key))grouped.get(key).traced_paise+=e.traced_paise;
+      else grouped.set(key,{from:e.sender,to:e.receiver,layer:"money",traced_paise:e.traced_paise});
+    }
+    edges=[...grouped.values()];
+  }else edges=relationships().slice(0,46);
+  const names=[...new Set(edges.flatMap(e=>[e.from,e.to]))];
+  const screen={scale:1,dx:0,dy:0,nodes:new Map(),drag:null};
+  function paint(){
+    const w=canvas.clientWidth,h=canvas.clientHeight;
+    if(!w||!h)return;
+    const ratio=Math.min(window.devicePixelRatio||1,2);
+    canvas.width=w*ratio;canvas.height=h*ratio;
+    const ctx=canvas.getContext("2d");
+    ctx.scale(ratio,ratio);
+    ctx.font=(hero?10:11)+"px Segoe UI,sans-serif";
+    if(!hero){
+      ctx.fillStyle="#e5e9e2";
+      for(let x=12;x<w;x+=20)for(let y=12;y<h;y+=20)ctx.fillRect(x,y,1,1);
+    }
+    if(!names.length){ctx.fillStyle="#65706a";ctx.fillText("No relationships match this view.",20,34);return;}
+    const nodes=new Map(),columns=new Map(),depth=new Map();
+    if(state.tab==="trail")for(const e of trailRows){
+      if(!depth.has(e.sender))depth.set(e.sender,e.layer);
+      if(!depth.has(e.receiver))depth.set(e.receiver,e.layer+1);
+    }
+    const group={complaint:0,case:0,utr:0,account:1,upi:1,phone:1,domain:2,certificate:2,ip:3,asn:3,provider:3,pending:3};
+    const place=(name,x,y)=>nodes.set(name,{x:(x-.5)*w*screen.scale+w/2+screen.dx,y:(y-.5)*h*screen.scale+h/2+screen.dy});
+    if(hero)names.forEach(n=>place(n,...fixed[n]));
+    else{
+      for(const n of names){const column=depth.get(n)??group[n.split(":")[0]]??2;(columns.get(column)||columns.set(column,[]).get(column)).push(n);}
+      const keys=[...columns.keys()].sort((a,b)=>a-b);
+      keys.forEach((key,i)=>columns.get(key).forEach((n,j,v)=>place(n,keys.length===1?.50:.11+i*.78/(keys.length-1),.025+(j+1)*.90/(v.length+1))));
+    }
+    ctx.lineCap="round";
+    for(const e of edges){
+      const a=nodes.get(e.from),b=nodes.get(e.to);
+      if(a===b)continue;
+      const angle=Math.atan2(b.y-a.y,b.x-a.x),x=b.x-Math.cos(angle)*8,y=b.y-Math.sin(angle)*8;
+      ctx.beginPath();ctx.strokeStyle=shades[e.layer];ctx.globalAlpha=.72;
+      ctx.lineWidth=e.traced_paise?Math.min(5,.6+Math.log10(Math.max(10,e.traced_paise))/2):1.4;
+      ctx.setLineDash(["bridge","pending"].includes(e.layer)?[5,4]:[]);
+      ctx.moveTo(a.x,a.y);ctx.lineTo(x,y);ctx.stroke();
+      if(!hero){ctx.beginPath();ctx.fillStyle=shades[e.layer];ctx.moveTo(x,y);
+        ctx.lineTo(x-7*Math.cos(angle-.49),y-7*Math.sin(angle-.49));ctx.lineTo(x-7*Math.cos(angle+.49),y-7*Math.sin(angle+.49));ctx.fill();}
+    }
+    ctx.globalAlpha=1;ctx.setLineDash([]);ctx.textAlign="center";
+    for(const [name,pos] of nodes){
+      const edge=edges.find(e=>e.from===name||e.to===name);
+      ctx.fillStyle=shades[edge.layer];ctx.beginPath();ctx.arc(pos.x,pos.y,hero?4.8:6,0,Math.PI*2);ctx.fill();
+      let title=name.replace(/^(account|domain|ip|case|utr|complaint):/,"");
+      if(title.length>23)title=title.slice(0,21)+"…";
+      if(!hero){const width=ctx.measureText(title).width+8;ctx.fillStyle="#fbfcf9";ctx.fillRect(pos.x-width/2,pos.y+8,width,14);}
+      ctx.fillStyle="#25332c";ctx.fillText(title,pos.x,pos.y+(hero?16:19));
+    }
+    screen.nodes=nodes;
+  }
+  graphZoom=direction=>{
+    if(direction==="reset")Object.assign(screen,{scale:1,dx:0,dy:0});
+    else screen.scale=Math.min(4,Math.max(.55,screen.scale*(direction==="in"?1.24:1/1.24)));
+    paint();
+  };
+  if(!hero){
+    canvas.addEventListener("pointerdown",e=>{screen.drag=[e.clientX,e.clientY,screen.dx,screen.dy];canvas.setPointerCapture(e.pointerId);});
+    canvas.addEventListener("pointermove",e=>{if(!screen.drag)return;screen.dx=screen.drag[2]+e.clientX-screen.drag[0];screen.dy=screen.drag[3]+e.clientY-screen.drag[1];paint();});
+    canvas.addEventListener("pointerup",e=>{
+      if(!screen.drag)return;
+      const distance=Math.hypot(e.clientX-screen.drag[0],e.clientY-screen.drag[1]);screen.drag=null;
+      if(distance>6)return;
+      const r=canvas.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+      const node=[...screen.nodes].find(([,p])=>Math.hypot(x-p.x,y-p.y)<18)?.[0];
+      if(!node)return;
+      if(state.tab==="joint"){state.focus=node;render();return;}
+      const range=["FIFO","LIFO","PRO"].map(k=>state.data.trails[k].roots.find(a=>scoped(a)&&a.victim_utr===state.utr)?.held[node]||0);
+      const dw=trailRows.filter(e=>e.sender===node&&e.dwell_minutes!=null).map(e=>e.dwell_minutes);
+      $("#graph-detail").textContent=label(node)+" · "+node+" · Held range "+rs(Math.min(...range))+" – "+rs(Math.max(...range))+
+        (dw.length?" · Recorded dwell "+Math.min(...dw)+"–"+Math.max(...dw)+" min":"");
+    });
+    canvas.addEventListener("pointercancel",()=>{screen.drag=null;});
+    canvas.addEventListener("keydown",e=>{if(["+","-","0"].includes(e.key)){e.preventDefault();graphZoom(e.key==="+"?"in":e.key==="-"?"out":"reset");}});
+  }
+  resize=new ResizeObserver(paint);resize.observe(canvas);paint();
+}
+function render(){
+  if(!state.data)return;
+  resize?.disconnect();graphZoom=null;
+  $("#navigation").innerHTML=nav.map(([k,i,t],n)=>(n===2?'<span class="nav-heading">Evidence</span>':n===7?'<span class="nav-heading">Review</span>':"")+
+    `<a class="nav-link" href="#${k}"${state.tab===k?' aria-current="page"':""}><span class="nav-icon" aria-hidden="true">${i}</span>${t}</a>`).join("");
+  $("#scope").innerHTML=`<select id="ack" aria-label="Complaint scope">${options([["","All complaints"],...state.data.case_metadata.map(c=>[c.ack,c.ack])],state.ack)}</select>`;
+  $("#content").innerHTML=views[state.tab]();
+  drawGraph();
+}
+async function fillStatement(){
+  if(!state.account||state.statements.has(state.account))return;
+  const account=state.account;
+  try{
+    state.statements.set(account,await (await get("/api/statement/"+encodeURIComponent(account))).json());
+    if(state.tab==="statements"&&account===state.account)render();
+  }catch(error){notify(error.message);}
+}
+function route(){
+  const key=location.hash.slice(1);
+  state.tab=Object.hasOwn(views,key)?key:"desk";
+  render();if(state.tab==="statements")fillStatement();
+}
+window.addEventListener("hashchange",()=>{route();window.scrollTo(0,0);});
+document.addEventListener("input",e=>{if(e.target.id==="search"){state.q=e.target.value.trim().toLowerCase();state.page=0;render();}});
+document.addEventListener("change",async e=>{
+  const v=e.target.value;
+  if(e.target.id==="ack"){state.ack=v;state.utr="";render();}
+  if(e.target.id==="account"){state.account=v;state.preview=null;state.page=0;render();fillStatement();}
+  if(e.target.id==="utr"){state.utr=v;render();}
+  if(e.target.id==="confirm"){
+    if(!e.target.checked){render();return;}
+    const query=new URLSearchParams({ack:state.ack,rule:state.rule});
+    try{
+      await get("/api/review?"+query,{method:"POST",headers:{"Content-Type":"application/json"},body:'{"reviewed":true}'});
+      if(!e.target.checked||!e.target.isConnected)return;
+      const actions=$("#report-downloads"); actions.replaceChildren();
+      for(const [suffix,title] of [["pdf","Download PDF"],["xlsx","Download Excel"]]){
+        const link=document.createElement("a"); link.className="action"+(suffix==="pdf"?" primary":"");
+        link.href="/api/report."+suffix+"?"+query;link.textContent=title;actions.append(link);
+      }
+    }catch(error){notify(error.message);render();}
+  }
+  if(e.target.id==="file"&&e.target.files.length){
+    const file=e.target.files[0];notify("Parsing the selected statement…");
+    try{
+      state.preview=await (await get("/api/preview?file="+encodeURIComponent(file.name),{method:"POST",body:file})).json();
+      state.page=0;render();notify("Statement preview ready.");
+    }catch(error){notify(error.message);}
+  }
+});
+document.addEventListener("click",async e=>{
+  const trigger=e.target.closest("[data-action]");
+  if(!trigger)return;
+  const {action,value}=trigger.dataset;
+  if(action==="go"){location.hash=value;return;}
+  if(action==="account-request"){state.q=value.toLowerCase();$("#search").value=value;location.hash="requests";return;}
+  if(action==="rule"){state.rule=value;render();return;}
+  if(action==="ack"){state.ack=value;state.utr="";render();return;}
+  if(action==="layer"){state.layers.has(value)?state.layers.delete(value):state.layers.add(value);render();return;}
+  if(action==="unfocus"){state.focus="";render();return;}
+  if(action==="zoom"){graphZoom?.(value);return;}
+  if(action==="page"){state.page=Math.max(0,state.page+Number(value));render();return;}
+  if(action==="preview-close"){state.preview=null;state.page=0;render();return;}
+  try{
+    if(action==="copy"){await navigator.clipboard.writeText(document.getElementById(value).textContent);notify("Draft copied.");}
+    if(action==="restricted"){state.restricted=await(await get("/api/restricted")).json();render();}
+  }catch(error){notify(error.message);}
+});
+(async ()=>{
+  try{
+    state.data=await(await get("/api/case")).json();state.account=Object.keys(state.data.statements)[0]||"";route();
+  }catch(error){$("#content").innerHTML=`<p class="callout warning">${esc(error.message)}</p>`;}
+})();

@@ -1,0 +1,97 @@
+import argparse
+import json
+from pathlib import Path
+import sys
+
+from .archive import case_folder
+from .judge import atomic_json, compare, compare_ncrp, prediction, write_predictions
+from .ml import fit_and_evaluate
+from .ncrp import read_ncrp
+from .report import report_excel, report_pdf
+from .service import config_at, load_case
+
+def _arguments():
+    parser = argparse.ArgumentParser(prog="anveshan", description="Offline PS05 investigation and evaluation")
+    parser.add_argument("--config", default="config.json")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("predict", "analyze", "serve", "verify-sample"):
+        command = commands.add_parser(name)
+        command.add_argument("--input", required=True, type=Path)
+        command.add_argument("--model", type=Path)
+        command.add_argument("--statements-only", action="store_true",
+                             help="Exclude all NCRP corroboration from prediction.")
+        if name != "serve":
+            command.add_argument("--output", required=True, type=Path)
+        if name in ("analyze", "serve"):
+            command.add_argument("--simulated", action="store_true", help="Include supplied simulated responses in restricted review.")
+        if name == "predict":
+            command.add_argument("--adapter", type=Path)
+        if name == "analyze":
+            command.add_argument("--reports", action="store_true")
+        if name == "serve":
+            command.add_argument("--host", default="127.0.0.1")
+            command.add_argument("--port", type=int, default=8000)
+            command.add_argument("--audit", default="data/audit.jsonl")
+    train = commands.add_parser("train")
+    train.add_argument("--output", required=True, type=Path)
+    train.add_argument("--metrics", required=True, type=Path)
+    train.add_argument("--labeled-features", type=Path,
+                       help="Optional JSON rows with case, as_of, features, label. Use synthetic or approved non-personal data.")
+    evaluate = commands.add_parser("evaluate")
+    evaluate.add_argument("--predictions", type=Path, required=True)
+    evaluate.add_argument("--key", type=Path, required=True)
+    evaluate.add_argument("--spec", type=Path, required=True)
+    evaluate.add_argument("--output", type=Path, required=True)
+    evaluate.add_argument("--fail-on-difference", action="store_true")
+    return parser.parse_args()
+
+def main():
+    args = _arguments()
+    if args.command == "evaluate":
+        result = compare(args.predictions, args.key, config_at(args.spec))
+        atomic_json(args.output, result)
+        print(f"Matched {result['match']} / {result['expected_items']} reference items; {result['unexpected']} extras.")
+        return int(args.fail_on_difference and (result["match"] != result["expected_items"] or result["unexpected"]))
+    config = config_at(args.config)
+    if args.command == "train":
+        model, results = fit_and_evaluate(config, config_at(args.labeled_features) if args.labeled_features else None)
+        atomic_json(args.output, model)
+        atomic_json(args.metrics, results)
+        print(f"Evaluated {results['split']['test']['accounts']} untouched test accounts.")
+        return 0
+    model = config_at(args.model) if args.model else None
+    with case_folder(args.input, include_simulated=getattr(args, "simulated", False)) as source:
+        case, statements = load_case(source, config, model, simulated=getattr(args, "simulated", False),
+                                     use_ncrp=not args.statements_only)
+        if args.command == "verify-sample":
+            observations = read_ncrp(source / "02_complaints" / "ncrp_money_trail_exports", attribution=True)
+    if args.command == "predict":
+        write_predictions(prediction(case), args.output, config_at(args.adapter) if args.adapter else None)
+    elif args.command == "verify-sample":
+        result = compare_ncrp(case, observations)
+        result["prediction_uses_ncrp_gross"] = not args.statements_only
+        atomic_json(args.output, result)
+        print(f"Compared {result['expected_groups']} NCRP action groups with FIFO attribution.")
+    elif args.command == "analyze":
+        args.output.mkdir(parents=True, exist_ok=True)
+        atomic_json(args.output / "case.json", {key: value for key, value in case.items() if key != "restricted"})
+        if args.simulated:
+            atomic_json(args.output / "SIMULATED-restricted.json", case["restricted"])
+        if args.reports:
+            (args.output / "report.pdf").write_bytes(report_pdf(case))
+            (args.output / "report.xlsx").write_bytes(report_excel(case))
+    else:
+        from .server import serve
+        serve(case, statements, args.host, args.port, audit_path=args.audit)
+    if args.command in {"analyze", "predict"}:
+        summary = case["summary"]
+        print(f"Imported {len(statements)} statements and verified {summary['verified_roots']} / "
+              f"{summary['reported_roots']} requested UTRs.")
+    return 0
+
+def entrypoint():
+    try:
+        return main()
+    except (ValueError, OSError, KeyError) as error:
+        print(f"Anveshan: {error}", file=sys.stderr)
+        return 2

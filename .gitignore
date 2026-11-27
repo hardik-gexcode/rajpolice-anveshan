@@ -1,0 +1,15 @@
+/data/*
+!/data/README.md
+/99_answer_key/
+/artifacts/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.coverage
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
+.env
+dist/
+build/
+.DS_Store
