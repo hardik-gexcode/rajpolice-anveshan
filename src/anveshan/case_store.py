@@ -1,5 +1,6 @@
 """Persist normalized case workspaces and route browser selections."""
 import json
+import gzip
 from datetime import datetime, timezone
 import logging
 from functools import lru_cache
@@ -7,13 +8,14 @@ from http.cookies import SimpleCookie, CookieError
 from pathlib import Path
 import re
 import secrets
+import sqlite3
+from contextlib import closing
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
 from urllib.parse import urlsplit
 from zipfile import BadZipFile
 
 from .archive import case_folder
-from .judge import atomic_json
 from .service import load_case, statement_table
 
 ID = re.compile(r"[0-9a-f]{24}")
@@ -26,20 +28,45 @@ class CaseStore:
         self.config = config
         self.model = model
         self.slots = BoundedSemaphore(1)
+        self.database = self.path / "anveshan.sqlite3"
+        with closing(self.connect()) as db, db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("""CREATE TABLE IF NOT EXISTS cases (
+                id TEXT PRIMARY KEY, received TEXT NOT NULL, payload BLOB NOT NULL
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS case_recency ON cases(received DESC)")
+
+    def connect(self):
+        return sqlite3.connect(self.database, timeout=10)
+
+    def persist(self, key, record, received):
+        payload = gzip.compress(json.dumps(record, ensure_ascii=False, allow_nan=False,
+                                            separators=(",", ":")).encode("utf-8"), compresslevel=4)
+        with closing(self.connect()) as db, db:
+            db.execute("INSERT OR IGNORE INTO cases(id, received, payload) VALUES (?, ?, ?)",
+                       (key, received, payload))
 
     def catalogue(self):
-        entries = []
+        with closing(self.connect()) as db:
+            indexed = [key for (key,) in db.execute("SELECT id FROM cases ORDER BY received DESC, id DESC")]
+        known = set(indexed)
         for path in sorted(self.path.glob("*.json"), key=lambda path: path.stat().st_mtime, reverse=True):
-            if not ID.fullmatch(path.stem):
-                continue
-            # Metadata and the normalized records are committed together.
-            entries.append({"id": path.stem, "label": path.stem[:8].upper()})
-        return entries
+            if ID.fullmatch(path.stem) and path.stem not in known:
+                indexed.append(path.stem)
+        return [{"id": key, "label": key[:8].upper()} for key in indexed]
 
     def load(self, key):
         if not ID.fullmatch(key):
             raise FileNotFoundError(key)
-        return json.loads((self.path / (key + ".json")).read_text(encoding="utf-8"))
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT payload FROM cases WHERE id = ?", (key,)).fetchone()
+        if row:
+            return json.loads(gzip.decompress(row[0]))
+        path = self.path / (key + ".json")
+        record = json.loads(path.read_text(encoding="utf-8"))
+        received = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
+        self.persist(key, record, received)
+        return record
 
     def ingest(self, stream, length):
         if not 0 < length <= UPLOAD_LIMIT:
@@ -77,7 +104,7 @@ class CaseStore:
                                   "delivery": "Anveshan internal demonstration queues"}
                 tables = {account: {"rows": statement_table(stmt), "issues": stmt.issues}
                           for account, stmt in statements.items()}
-                atomic_json(self.path / (key + ".json"), {"case": case, "statements": tables})
+                self.persist(key, {"case": case, "statements": tables}, case["intake"]["received_at_utc"])
                 return key, case["summary"], case["intake"]
         finally:
             self.slots.release()

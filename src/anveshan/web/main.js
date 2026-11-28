@@ -126,31 +126,46 @@ function risk(){
     state.data.model_evaluation?filter("Precision-first only","priority","",Boolean(state.priorityOnly)):"");
 }
 function graphShell(name) {
-  return `<div class="graph-tools">${btn("−","zoom","out")}${btn("+","zoom","in")}${btn("Reset view","zoom","reset")}</div>
-    <canvas id="graph" class="graph" tabindex="0" aria-label="${esc(name)} graph"></canvas>
+  return `<div class="graph-tools"><label>${phrase("Layout","लेआउट")} <select id="graph-layout" aria-label="Graph layout">
+    ${options([["landscape",phrase("Landscape","क्षैतिज")],["vertical",phrase("Vertical","ऊर्ध्वाधर")]],state.graphLayout)}</select></label>
+    ${btn("−","zoom","out")}${btn("+","zoom","in")}${btn("Reset view","zoom","reset")}</div>
+    <canvas id="graph" class="graph ${state.graphLayout==="vertical"?"graph-vertical":""}" tabindex="0" aria-label="${esc(name)} graph"></canvas>
     <div class="graph-legend"><span>Orange · money</span><span>Green · infrastructure</span><span>Gold · bridge</span><span>Violet · cross-case</span><span>Dashed grey · pending</span></div>`;
 }
-function trailData() {
-  return state.data.trails[state.rule].edges.filter(e=>scoped(e)&&e.victim_utr===state.utr&&ok(e.victim_utr,e.transfer_utr,e.sender,e.receiver,e.kind,label(e.sender),label(e.receiver)));
+function trailData(filtered=true) {
+  return state.data.trails[state.rule].edges.filter(e=>scoped(e)&&e.victim_utr===state.utr&&
+    ok(e.victim_utr,e.transfer_utr,e.sender,e.receiver,e.kind,label(e.sender),label(e.receiver))&&
+    (!filtered||((state.trailHop===""||e.layer===Number(state.trailHop))&&
+      (!state.trailAccount||[e.sender,e.receiver].includes(state.trailAccount)))));
 }
 function trail(){
   const available=claims();
   if(!available.some(c=>c.utr===state.utr))state.utr=[...available].sort((a,b)=>b.amount-a.amount)[0]?.utr||"";
+  const unfiltered=trailData(false);
+  const layers=[...new Set(unfiltered.map(e=>e.layer))].sort((a,b)=>a-b);
+  if(state.trailHop!==""&&!layers.includes(Number(state.trailHop)))state.trailHop="";
+  const accounts=[...new Set(unfiltered.filter(e=>state.trailHop===""||Number(state.trailHop)===e.layer)
+    .flatMap(e=>[e.sender,e.receiver]))].sort();
+  if(!accounts.includes(state.trailAccount))state.trailAccount="";
+  const filters=`<div class="hop-controls"><label>${phrase("Hop layer","लेन-देन की परत")} <select id="trail-hop" aria-label="Hop layer">${options(
+    [["",phrase("All layers","सभी परतें")],...layers.map(n=>[String(n),"L"+n+(n===0?" · "+phrase("Victim transfer","पीड़ित का भुगतान"):"")])],state.trailHop)}</select></label>
+    <label>${phrase("Account or node","खाता या नोड")} <select id="trail-account" aria-label="Account or node">${options(
+    [["",phrase("All accounts","सभी खाते")],...accounts.map(value=>[value,value])],state.trailAccount)}</select></label></div>`;
   const edges=trailData(), focus=state.data.trails[state.rule].roots.find(r=>scoped(r)&&r.victim_utr===state.utr);
   const held=Object.entries(focus?.held||{}), terminal=Object.entries(focus?.terminal||{});
   const amount=rows=>rows.reduce((sum,[,value])=>sum+value,0);
   const select=`<select id="utr" aria-label="Victim UTR">${options(available.map(c=>[c.utr,c.utr+" · "+rs(c.amount)]),state.utr)}</select>`;
   return page("Money trail","Replay statement-led movements from a reported UTR.",select)+
     `<div class="cards">${metric("Reported amount",rs(focus?.reported_paise),"Victim payment")}
-     ${metric("Held under this rule",rs(amount(held)),state.rule+" attribution")}
+     ${metric("Held under this rule",rs(amount(held)),state.rule+" · "+phrase("selected UTR total","चुने गए UTR की कुल राशि"))}
      ${metric("Last observed movements",rs(amount(terminal)),"Outside the traced ledger")}
-     ${metric("Allocation entries",edges.length,"Includes split lots")}</div>
-    ${panel("Fund movement",methods()+graphShell("Money trail")+`<p id="graph-detail" class="callout">Select a node for held funds and dwell time.</p>`,
+     ${metric("Allocation entries",edges.length,phrase("Matches current filters","मौजूदा फ़िल्टर के अनुसार"))}</div>
+    ${panel("Fund movement",methods()+filters+graphShell("Money trail")+`<p id="graph-detail" class="callout">Select a node for held funds and dwell time.</p>`,
        "Line width represents attributed funds. Drag to pan or use zoom controls.")}
     <div class="split mt">${panel("Funds still held",table(["Account","Estimated balance"],held.map(([a,v])=>[code(a),rs(v)])))}
      ${panel("Terminal movements",table(["Observed type","Attributed amount"],terminal.map(([a,v])=>[esc(nice(a)),rs(v)])))}</div>
     <div class="mt">${panel("Hop evidence",table(["Hop","Sender","Recipient","Traced","IST / transfer UTR","Provenance"],edges.map(e=>[
-      e.layer,code(e.sender),code(e.receiver)+"<br>"+small(nice(e.kind)),rs(e.traced_paise)+"<br>"+small("of "+rs(e.gross_paise)),
+      "L"+e.layer,code(e.sender),code(e.receiver)+"<br>"+small(nice(e.kind)),rs(e.traced_paise)+"<br>"+small("of "+rs(e.gross_paise)),
       esc(when(e.time,e.precision))+"<br>"+code(e.transfer_utr||"—"),`<details><summary>Source</summary><p>${refs(e.evidence)}</p>${small(nice(e.strength))}</details>`
     ])))}</div>`;
 }
@@ -198,16 +213,19 @@ function joint(){
     <div class="mt">${panel("Shared infrastructure",table(["Address","Related complaints","Status"],state.data.shared_infrastructure.filter(x=>ok(...Object.values(x)))
       .map(r=>[code(r.ip),refs(r.acknowledgements),esc(r.strength)])))}</div>`;
 }
+function visibleDrafts(){
+  return [...state.data.drafts,...(state.restricted?.drafts||[])].filter(r=>scoped(r)&&ok(r.kind,r.holder,r.body));
+}
 function requests(){
-  const records=[...state.data.drafts,...(state.restricted?.drafts||[])].filter(r=>scoped(r)&&ok(r.kind,r.holder,r.body));
+  const records=visibleDrafts();
   const content=records.map((r,i)=>`<div class="list-card"><details><summary>${esc(r.holder+" · "+nice(r.kind))}</summary>
-    <pre id="draft-${i}">${esc(r.body)}</pre><div class="mt">${btn("Copy draft","copy","draft-"+i)}</div></details></div>`).join("");
+    <pre id="draft-${i}">${esc(r.body)}</pre><div class="mt actions">${btn("Edit notice","notice",i,true)}${btn("Copy draft","copy","draft-"+i)}</div></details></div>`).join("");
   const privateReview=state.data.reviewer&&state.data.restricted_available?`<div class="mt">${panel("Simulated lawful response review",
     state.restricted?table(["Account","IP / port","Exact IST","Status","Evidence"],state.restricted.cgnat.map(r=>
       [code(r.account),code(r.ip+":"+(r.port??"?")),esc(r.ist),esc(nice(r.match)),refs(r.evidence)])):blank("Open the supplied simulated responses in reviewer mode."),
     "Restricted synthetic exhibits.",state.restricted?"":btn("Open simulated replies","restricted"))}</div>`:"";
   return page("Lawful requests","Review and copy information-request drafts for the relevant record holder.")+
-    panel("Request drafts",content||blank("No drafts match the selection."))+privateReview;
+    panel("Request drafts",content||blank("No drafts match the selection."),"",btn("New notice","notice","",true))+privateReview;
 }
 function report(){
   const controls=state.data.reviewer?`<label class="secondary"><input id="confirm" type="checkbox"> I reviewed the selected complaint and tracing method.</label>
@@ -297,7 +315,11 @@ function drawGraph(){
       if(!depth.has(e.receiver))depth.set(e.receiver,e.layer+1);
     }
     const group={complaint:0,case:0,utr:0,account:1,upi:1,phone:1,domain:2,certificate:2,ip:3,asn:3,provider:3,pending:3};
-    const place=(name,x,y)=>nodes.set(name,{x:(x-.5)*w*screen.scale+w/2+screen.dx,y:(y-.5)*h*screen.scale+h/2+screen.dy});
+    const vertical=!hero&&state.graphLayout==="vertical";
+    const place=(name,x,y)=>{
+      if(vertical)[x,y]=[y,x];
+      nodes.set(name,{x:(x-.5)*w*screen.scale+w/2+screen.dx,y:(y-.5)*h*screen.scale+h/2+screen.dy});
+    };
     if(hero)names.forEach(n=>place(n,...fixed[n]));
     else{
       for(const n of names){const column=depth.get(n)??group[n.split(":")[0]]??2;(columns.get(column)||columns.set(column,[]).get(column)).push(n);}
@@ -310,7 +332,10 @@ function drawGraph(){
       if(a===b)continue;
       const separation=b.x-a.x, horizontal=Math.abs(separation)>14;
       const bend=horizontal?separation*.55:Math.max(35,Math.abs(b.y-a.y)*.44);
-      const midA=[a.x+bend,a.y],midB=[horizontal?b.x-bend:b.x+bend,b.y];
+      const verticalBend=(b.y-a.y)*.55;
+      const side=Math.abs(verticalBend)<10?35:0;
+      const midA=vertical?[a.x+side,a.y+verticalBend]:[a.x+bend,a.y];
+      const midB=vertical?[b.x+side,b.y-verticalBend]:[horizontal?b.x-bend:b.x+bend,b.y];
       const angle=Math.atan2(b.y-midB[1],b.x-midB[0]),x=b.x-Math.cos(angle)*9,y=b.y-Math.sin(angle)*9;
       ctx.beginPath();ctx.strokeStyle=shades[e.layer];ctx.globalAlpha=.72;
       ctx.lineWidth=e.traced_paise?Math.min(5,.6+Math.log10(Math.max(10,e.traced_paise))/2):1.4;
@@ -364,7 +389,7 @@ function render(){
     `<a class="nav-link" href="#${k}"${state.tab===k?' aria-current="page"':""}><span class="nav-icon" aria-hidden="true">${i}</span>${t}</a>`).join("");
   $("#scope").innerHTML=`<select id="ack" aria-label="Complaint scope">${options([["","All complaints"],...state.data.case_metadata.map(c=>[c.ack,c.ack])],state.ack)}</select>`;
   $("#content").innerHTML=views[state.tab]();
-  drawGraph();drawActivity();
+  translateInterface();drawGraph();drawActivity();
 }
 async function fillStatement(){
   if(!state.account||state.statements.has(state.account))return;
@@ -424,6 +449,10 @@ async function openWorkspace(){
 document.addEventListener("input",e=>{if(e.target.id==="search"){state.q=e.target.value.trim().toLowerCase();state.page=0;render();}});
 document.addEventListener("change",async e=>{
   const v=e.target.value;
+  if(e.target.id==="language"){state.language=v;remember("anveshan-language",v);render();return;}
+  if(e.target.id==="trail-hop"){state.trailHop=v;render();return;}
+  if(e.target.id==="trail-account"){state.trailAccount=v;render();return;}
+  if(e.target.id==="graph-layout"){state.graphLayout=v;remember("anveshan-layout",v);render();return;}
   if(e.target.id==="ack"){state.ack=v;state.utr="";render();}
   if(e.target.id==="account"){state.account=v;state.preview=null;state.page=0;render();fillStatement();}
   if(e.target.id==="utr"){state.utr=v;render();}
@@ -461,6 +490,7 @@ document.addEventListener("click",async e=>{
   const trigger=e.target.closest("[data-action]");
   if(!trigger)return;
   const {action,value}=trigger.dataset;
+  if(action==="notice"){openNotice(value===""?null:visibleDrafts()[Number(value)]);return;}
   if(action==="go"){location.hash=value;return;}
   if(action==="account-request"){state.q=value.toLowerCase();$("#search").value=value;location.hash="requests";return;}
   if(action==="rule"){state.rule=value;render();return;}
@@ -653,4 +683,156 @@ async function boot(){
       (state.workspace?.can_import?btn("Return to sample","workspace"):""));
   }
 }
+
+const savedPreference=(key,fallback)=>{
+  try{return localStorage.getItem(key)||fallback;}catch(_error){return fallback;}
+};
+function remember(key,value){
+  try{localStorage.setItem(key,value);}catch(_error){}
+}
+state.language=savedPreference("anveshan-language","en")==="hi"?"hi":"en";
+state.graphLayout=savedPreference("anveshan-layout","landscape")==="vertical"?"vertical":"landscape";
+state.trailHop="";
+state.trailAccount="";
+state.noticeDrafts=new Map();
+const phrase=(en,hi)=>state.language==="hi"?hi:en;
+const translation={
+  "Investigation workspace":"जाँच कार्यक्षेत्र","Offline evidence":"ऑफ़लाइन साक्ष्य","Home":"मुखपृष्ठ","Case desk":"प्रकरण डेस्क",
+  "Statements":"बैंक विवरण","Mule risk":"खाता जोखिम","Money trail":"धन प्रवाह","Infrastructure":"डिजिटल अवसंरचना",
+  "Joint graph":"संबंध ग्राफ़","Lawful requests":"विधिसम्मत अनुरोध","Case report":"प्रकरण रिपोर्ट","Case intake":"प्रकरण पंजीकरण",
+  "Model validation":"मॉडल सत्यापन","Judge check":"उत्तर-कुंजी जाँच","Evidence":"साक्ष्य","Review":"समीक्षा",
+  "All complaints":"सभी शिकायतें","Follow the evidence.":"साक्ष्यों की कड़ियाँ जोड़ें।","Case activity":"प्रकरण गतिविधि",
+  "Reported payments":"रिपोर्ट किए गए भुगतान","Traced movement":"ट्रेस किया गया धन प्रवाह","Reported loss":"रिपोर्ट की गई हानि",
+  "Verified UTRs":"सत्यापित UTR","Accounts in trace":"धन प्रवाह में खाते","Estimated funds held":"खातों में अनुमानित राशि",
+  "Explore money trail":"धन प्रवाह देखें","Open relationship graph":"संबंध ग्राफ़ खोलें","Hold-first list":"राशि वाले खातों की सूची",
+  "Case timeline":"प्रकरण समयरेखा","Complaint register":"शिकायत रजिस्टर","Bank statements":"बैंक विवरण",
+  "Preview a statement":"बैंक विवरण की झलक","Mule risk board":"संदिग्ध खाता जोखिम","Account evidence":"खाते के साक्ष्य",
+  "Fund movement":"धन की आवाजाही","Funds still held":"खातों में शेष राशि","Terminal movements":"अंतिम दर्ज लेन-देन",
+  "Hop evidence":"हर परत का साक्ष्य","Hop":"परत","Sender":"प्रेषक","Recipient":"प्राप्तकर्ता","Traced":"ट्रेस की गई राशि",
+  "Provenance":"साक्ष्य स्रोत","Source":"स्रोत","Reset view":"दृश्य रीसेट करें","Pro rata":"आनुपातिक",
+  "Joint relationship graph":"संयुक्त संबंध ग्राफ़","Case relationships":"प्रकरण के संबंध",
+  "IP and hosting intelligence":"IP और होस्टिंग की जानकारी","Discovered subdomains":"मिले हुए सबडोमेन",
+  "Historical DNS":"ऐतिहासिक DNS","Passive DNS history":"निष्क्रिय DNS इतिहास","Certificate pivots":"प्रमाणपत्र से मिले संबंध",
+  "Certificate log":"प्रमाणपत्र लॉग","Shared accounts":"साझा खाते","Shared infrastructure":"साझा अवसंरचना",
+  "Import evidence":"साक्ष्य अपलोड करें","Case ZIP":"प्रकरण ZIP","Import and analyze":"अपलोड और विश्लेषण करें",
+  "Saved workspaces":"सहेजे गए प्रकरण","Sample case":"नमूना प्रकरण","Open":"खोलें",
+  "Request drafts":"अनुरोध के प्रारूप","Edit notice":"नोटिस संपादित करें","New notice":"नया नोटिस",
+  "Copy draft":"प्रारूप कॉपी करें","Export report":"रिपोर्ट निर्यात करें","Download PDF":"PDF डाउनलोड करें",
+  "Download Excel":"Excel डाउनलोड करें","Evidence ledger":"साक्ष्य सूची","Chain verified":"साक्ष्य शृंखला सत्यापित",
+  "Intake receipt":"पंजीकरण रसीद","Compare answer key":"उत्तर-कुंजी से तुलना करें","Held-out results":"परीक्षण परिणाम",
+  "Review and copy information-request drafts for the relevant record holder.":"संबंधित संस्था के सूचना-अनुरोध प्रारूप की समीक्षा करें।",
+  "Replay statement-led movements from a reported UTR.":"रिपोर्ट किए गए UTR से बैंक विवरण पर आधारित धन प्रवाह देखें।",
+  "Import a PS05 ZIP to normalize statements, trace UTRs and score accounts.":"बैंक विवरण सामान्य करने, UTR ट्रेस करने और खाता जोखिम देखने के लिए PS05 ZIP अपलोड करें।",
+  "Select a node for held funds and dwell time.":"खाते में बची राशि और समय देखने के लिए नोड चुनें।",
+  "Assigned for internal review":"आंतरिक समीक्षा के लिए सौंपा गया",
+  "Financial Fraud Review":"वित्तीय धोखाधड़ी समीक्षा","Digital Infrastructure Review":"डिजिटल अवसंरचना समीक्षा",
+  "Evidence Quality Review":"साक्ष्य गुणवत्ता समीक्षा","Cross-Case Intelligence":"संबंधित प्रकरणों का विश्लेषण"
+};
+function translateInterface(){
+  document.documentElement.lang=state.language;
+  $("#language").value=state.language;
+  $("#upload-shortcut").hidden=!state.workspace?.can_import;
+  $("#upload-shortcut").textContent=phrase("Upload case","प्रकरण अपलोड करें");
+  const search=$("#search");
+  search.placeholder=phrase("Account, UTR or domain","खाता, UTR या डोमेन");
+  search.setAttribute("aria-label",search.placeholder);
+  for(const [selector,en] of [[".top-label","Investigation workspace"]]){
+    $(selector).textContent=phrase(en,translation[en]);
+  }
+  if(state.language!=="hi")return;
+  for(const root of [$("#content"),$("#navigation"),$("#scope")]){
+    const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+    while(walker.nextNode()){
+      const node=walker.currentNode;
+      if(node.parentElement.closest("pre,code,textarea"))continue;
+      const match=translation[node.nodeValue.trim()];
+      if(match)node.nodeValue=node.nodeValue.replace(node.nodeValue.trim(),match);
+    }
+  }
+}
+const noticeItems={
+  bank:[
+    ["Account opening and KYC records","खाता खोलने और KYC के अभिलेख"],
+    ["Account statements for the specified period","निर्दिष्ट अवधि के खाता विवरण"],
+    ["UTR, beneficiary and counterpart records","UTR, लाभार्थी और संबंधित लेन-देन के अभिलेख"],
+    ["Transaction channel, timestamps and source records","लेन-देन माध्यम, समय और स्रोत अभिलेख"]
+  ],
+  registrar:[["Domain registration and change history","डोमेन पंजीकरण और बदलाव का इतिहास"],["Records preservation for the stated interval","निर्दिष्ट अवधि के अभिलेख सुरक्षित रखें"]],
+  hosting:[["IP allocation history for the stated interval","निर्दिष्ट अवधि का IP आवंटन इतिहास"],["Preserve relevant service records","संबंधित सेवा अभिलेख सुरक्षित रखें"]],
+  isp:[["IP and source-port allocation for the specified timestamp","निर्दिष्ट समय पर IP और स्रोत पोर्ट का आवंटन"]],
+};
+function openNotice(record){
+  const scope=record?.ack||state.ack||"";
+  const facts=record?.facts||{};
+  const key=JSON.stringify([state.workspace?.selected||"sample",scope,record?.kind,record?.holder,facts]);
+  const previous=state.noticeDrafts.get(key);
+  const available=noticeItems[record?.kind||"bank"]||noticeItems.bank;
+  const initial={
+    number:"", date:"", office:"", authority:"", recipient:record?.holder||"", reference:scope,
+    account:facts.account||"",ifsc:facts.ifsc||"",branch:"",utr:facts.utr||"", moment:facts.when||"",
+    domain:facts.domain||"",ip:facts.ip||"",port:facts.port||"",asn:facts.asn||"", context:"",signature:"", orientation:"portrait",
+  };
+  const labels={
+    number:["Notice reference","नोटिस क्रमांक"],date:["Notice date","नोटिस दिनांक"],office:["Office address and contact","कार्यालय का पता और संपर्क"],
+    authority:["Legal authority (officer to verify)","विधिक आधार (अधिकारी सत्यापित करें)"],recipient:["Recipient and address","प्राप्तकर्ता और पता"],
+    reference:["Complaint reference","शिकायत संदर्भ"],account:["Account number","खाता संख्या"],ifsc:["IFSC","IFSC"],branch:["Branch","शाखा"],
+    utr:["UTR / reference","UTR / संदर्भ"],moment:["Transaction date or time window and time zone","लेन-देन की तारीख या समय अवधि और समय क्षेत्र"],
+    domain:["Domain","डोमेन"],ip:["IP address","IP पता"],port:["Source port","स्रोत पोर्ट"],asn:["ASN","ASN"],
+    context:["Case facts and purpose of the request","प्रकरण के तथ्य और अनुरोध का उद्देश्य"],signature:["Officer name and designation","अधिकारी का नाम और पद"]
+  };
+  const values=previous?.values||initial;
+  const fields=Object.entries(labels).map(([name,captions])=>{
+    const caption=phrase(...captions);
+    const multiline=["office","recipient","context"].includes(name);
+    return `<label class="notice-field ${multiline?"notice-wide":""}">${esc(caption)}
+      ${multiline?`<textarea name="${name}" rows="${name==="context"?4:2}">${esc(values[name])}</textarea>`:
+      `<input name="${name}" type="${name==="date"?"date":"text"}" value="${esc(values[name])}">`}</label>`;
+  }).join("");
+  const checks=available.map((captions,i)=>`<label class="notice-check"><input type="checkbox" name="request-${i}"
+    ${previous?.checks[i]?"checked":""}><span>${esc(phrase(...captions))}</span></label>`).join("");
+  const dialog=$("#notice-editor");
+  dialog.innerHTML=`<h2 id="notice-title">${phrase("Edit lawful notice","विधिसम्मत नोटिस संपादित करें")}</h2>
+    <p class="secondary">${phrase("Draft for officer review. Confirm the authority, recipient and requested records before signing.","अधिकारी की समीक्षा हेतु प्रारूप। हस्ताक्षर से पहले विधिक आधार, प्राप्तकर्ता और अनुरोधित अभिलेख सत्यापित करें।")}</p>
+    <form id="notice-form"><div class="notice-fields">${fields}</div>
+    <fieldset><legend>${phrase("Records to request","अनुरोधित अभिलेख")}</legend>${checks}
+    <label class="notice-field">${phrase("Additional requests","अतिरिक्त अनुरोध")}<textarea name="extra" rows="2">${esc(previous?.extra||"")}</textarea></label></fieldset>
+    ${record?`<details><summary>${phrase("Source request notes","मूल अनुरोध के नोट")}</summary><pre>${esc(record.body)}</pre></details>`:""}
+    <div class="notice-actions"><label>${phrase("Paper","पृष्ठ")} <select name="orientation">${options([["portrait",phrase("Portrait","ऊर्ध्वाधर")],["landscape",phrase("Landscape","क्षैतिज")]],values.orientation)}</select></label>
+    <button type="button" class="action" id="notice-close">${phrase("Close","बंद करें")}</button>
+    <button type="submit" class="action primary">${phrase("Print / Save as PDF","प्रिंट / PDF सहेजें")}</button></div></form>`;
+  const form=$("#notice-form");
+  const capture=()=>{
+    const data=new FormData(form);
+    const current=Object.fromEntries(Object.keys(initial).map(name=>[name,String(data.get(name)||"").trim()]));
+    const checks=available.map((_,i)=>data.has("request-"+i));
+    const extra=String(data.get("extra")||"").trim();
+    state.noticeDrafts.set(key,{values:current,checks,extra});
+    return {current,checks,extra};
+  };
+  form.addEventListener("input",capture);
+  $("#notice-close").addEventListener("click",()=>{capture();dialog.close();});
+  form.addEventListener("submit",event=>{
+    event.preventDefault();
+    const {current,checks,extra}=capture();
+    const paper=$("#notice-print");
+    paper.className=current.orientation==="landscape"?"notice-landscape":"notice-portrait";
+    const lines=["reference","account","ifsc","branch","utr","moment","domain","ip","port","asn"].filter(field=>current[field])
+      .map(field=>`<tr><th scope="row">${esc(phrase(...labels[field]))}</th><td>${esc(current[field])}</td></tr>`).join("");
+    const items=available.filter((_,i)=>checks[i]).map(captions=>phrase(...captions)).concat(extra.split("\n").filter(Boolean));
+    paper.innerHTML=`<header><h1>CYBER CRIME DEPARTMENT</h1><p>${esc(current.office)}</p></header>
+    <p class="notice-mark">${phrase("DRAFT · FOR OFFICER REVIEW","प्रारूप · अधिकारी की समीक्षा हेतु")}</p>
+    <div class="notice-ref"><span>${esc(phrase("Notice reference","नोटिस क्रमांक"))} · ${esc(current.number||"—")}</span><span>${esc(phrase("Date","दिनांक"))} · ${esc(current.date||"—")}</span></div>
+    <h2>${phrase("NOTICE","नोटिस")}</h2>
+    ${current.authority?`<p class="notice-authority">${esc(current.authority)}</p>`:""}
+    <p><b>${phrase("To","प्रति")}</b><br>${esc(current.recipient||"—")}</p>
+    ${lines?`<table aria-label="Case identifiers"><tbody>${lines}</tbody></table>`:""}
+    ${current.context?`<p>${esc(current.context)}</p>`:""}
+    ${items.length?`<h3>${phrase("Records requested","अनुरोधित अभिलेख")}</h3><ul>${items.map(item=>`<li>${esc(item)}</li>`).join("")}</ul>`:""}
+    <p class="notice-signature">________________________<br>${esc(current.signature||phrase("Officer name and designation","अधिकारी का नाम और पद"))}</p>`;
+    document.body.classList.add("printing-notice");
+    window.print();
+  });
+  dialog.showModal();
+}
+window.addEventListener("afterprint",()=>document.body.classList.remove("printing-notice"));
 boot();

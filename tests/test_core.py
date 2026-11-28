@@ -16,6 +16,7 @@ from openpyxl import load_workbook
 from pypdf import PdfReader
 
 from anveshan.archive import case_folder
+from anveshan.case_store import CaseStore
 from anveshan.evidence import seal, verify
 from anveshan.ingest import parse_statement, reconcile
 from anveshan.infra import lawful_demo, passive
@@ -61,6 +62,20 @@ def result_fixture():
             "restricted": {"cgnat": [{"match": "simulated"}]}}, statements
 
 class InputTests(unittest.TestCase):
+    def test_saved_case_migrates_to_sqlite_and_reopens(self):
+        with TemporaryDirectory() as folder:
+            directory = Path(folder)
+            key = "a" * 24
+            record = {"case": {"intake": {"receipt": "PS05-DEMO"}}, "statements": {}}
+            (directory / (key + ".json")).write_text(json.dumps(record), encoding="utf-8")
+            store = CaseStore(directory, {}, None)
+            self.assertEqual(store.load(key), record)
+            from contextlib import closing
+            with closing(store.connect()) as database:
+                self.assertEqual(database.execute("SELECT COUNT(*) FROM cases WHERE id = ?", (key,)).fetchone(), (1,))
+            self.assertEqual(CaseStore(directory, {}, None).load(key), record)
+            self.assertEqual(store.catalogue(), [{"id": key, "label": "AAAAAAAA"}])
+
     def test_archive_extraction_excludes_reference_labels_and_restricted_replies(self):
         with TemporaryDirectory() as folder:
             file = Path(folder) / "case.zip"

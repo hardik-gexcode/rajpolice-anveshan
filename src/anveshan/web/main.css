@@ -152,3 +152,47 @@ select,.action,button.filter,.file-label{border-radius:999px}
 @media(max-width:995px){.desk-intro{grid-template-columns:minmax(0,1fr) minmax(0,1.05fr)}.case-lead{padding-inline:19px}.activity-card{padding-inline:14px}}
 @media(max-width:850px){.desk-intro{grid-template-columns:1fr}.case-lead{min-height:250px}.case-lead h1{font-size:43px}.case-lead canvas{height:96px}}
 @media(max-width:480px){.case-lead{padding:19px 15px 8px;min-height:218px}.case-lead h1{font-size:39px}.case-lead .action{font-size:11px}.activity-card{padding:14px 12px 12px}.activity-head h2{font-size:20px}#activity-chart{height:163px}.activity-measure select{max-width:164px;padding-inline:9px}.range-toggle{min-height:39px}}
+
+/* Graph display preferences and printable notice */
+.hop-controls,.notice-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:.8rem 0}
+.hop-controls label,.graph-tools label,.notice-actions label{font-size:.82rem;font-weight:650}
+.graph.graph-vertical{height:clamp(540px,78vh,850px)}
+#notice-editor{border:1px solid var(--line);border-radius:18px;background:var(--surface);color:var(--ink);width:min(750px,calc(100vw - 24px));max-height:90vh;padding:20px}
+#notice-editor::backdrop{background:#201a18a0}
+#notice-editor h2{margin-bottom:5px}
+.notice-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin:15px 0}
+.notice-wide{grid-column:1/-1}
+.notice-field{display:grid;gap:4px;font-size:.83rem;font-weight:650}
+.notice-field input,.notice-field textarea{width:100%;border:1px solid #d9d1c8;background:white;color:var(--ink);border-radius:8px;padding:8px;font:inherit}
+.notice-check{display:flex;align-items:start;gap:7px;margin:8px 0;font-size:.92rem}
+#notice-editor fieldset{border:1px solid var(--line);border-radius:10px;margin:0 0 14px;padding:12px}
+#notice-editor details{margin-bottom:8px}
+.notice-actions{justify-content:flex-end}
+#notice-print{display:none}
+@media(max-width:580px){
+  .notice-fields{grid-template-columns:1fr}
+  .topbar{flex-wrap:wrap;height:auto}
+  .graph.graph-vertical{height:610px}
+}
+@page notice-portrait{size:A4 portrait;margin:19mm}
+@page notice-landscape{size:A4 landscape;margin:16mm}
+@media print {
+  html:has(body.printing-notice){background:#fff!important}
+  body.printing-notice{background:#fff;color:#000}
+  body.printing-notice>.layout,body.printing-notice>#toast,body.printing-notice>#notice-editor{display:none!important}
+  body.printing-notice>#notice-print{display:block!important;font-family:"Nirmala UI","Mangal","Noto Sans Devanagari","Segoe UI",sans-serif;font-size:11pt;line-height:1.48}
+  #notice-print.notice-portrait{page:notice-portrait}
+  #notice-print.notice-landscape{page:notice-landscape}
+  #notice-print header{text-align:center;border-bottom:1px solid #444;margin-bottom:8pt}
+  #notice-print h1{font-size:16pt;letter-spacing:normal}
+  #notice-print h2{text-align:center;text-decoration:underline;margin:10pt 0;letter-spacing:normal}
+  #notice-print p{white-space:pre-wrap;overflow-wrap:anywhere;margin:6pt 0}
+  #notice-print .notice-mark{text-align:center;font-size:9pt;font-weight:bold}
+  #notice-print .notice-ref{display:flex;justify-content:space-between;gap:10pt;flex-wrap:wrap}
+  #notice-print .notice-authority{text-align:center}
+  #notice-print table{width:100%;border-collapse:collapse;margin:10pt 0;font-size:10pt}
+  #notice-print td,#notice-print th{border:1px solid #777;padding:5pt 7pt;position:static;text-transform:none;overflow-wrap:anywhere}
+  #notice-print th{width:32%;text-align:left;color:#000;letter-spacing:normal;background:none}
+  #notice-print tr,#notice-print li,#notice-print .notice-signature{break-inside:avoid}
+  #notice-print .notice-signature{margin-top:20pt;text-align:right}
+}

@@ -20,11 +20,15 @@
         <span class="top-label">Investigation workspace</span>
         <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Account, UTR or domain" aria-label="Search account, UTR or domain"></label>
         <div id="scope" class="scope"></div>
+        <select id="language" aria-label="Language / भाषा"><option value="en">English</option><option value="hi">हिन्दी</option></select>
+        <button id="upload-shortcut" class="action primary" type="button" data-action="go" data-value="intake" hidden>Upload case</button>
       </header>
       <main id="content" tabindex="-1"><div class="loading" role="status">Opening case exhibits…</div>
         <noscript><p class="callout">Enable JavaScript to open this workspace.</p></noscript></main>
     </section>
   </div>
   <div id="toast" role="status" aria-live="polite"></div>
+  <dialog id="notice-editor" aria-labelledby="notice-title"></dialog>
+  <section id="notice-print" aria-hidden="true"></section>
 </body>
 </html>

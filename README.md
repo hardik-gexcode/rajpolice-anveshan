@@ -8,7 +8,13 @@ On Windows, install with `python -m pip install -e .`, then double-click `Start-
 
 For a quick synthetic check, choose UTR `999888777111` after importing the separate test ZIP. It records ₹25,000 from account `1000000001` to `1000000002`, then ₹20,000 onward to `1000000003`. The original organizer sample has UTR `626114130614` for ₹50,000 and infrastructure pivot `fintrade-max.com`.
 
-Case intake stores normalized evidence in `data/cases` by default. Set `--case-store` or `ANVESHAN_CASE_STORE` to choose a private persistent directory. Server deployment uses the configured reviewer credential for case intake and case selection.
+Case intake stores normalized evidence and routing receipts in `data/cases/anveshan.sqlite3` by default. Set `--case-store` or `ANVESHAN_CASE_STORE` to choose a private persistent directory. Older JSON cases remain readable and migrate when opened. Server deployment uses the configured reviewer credential for case intake and case selection.
+
+### Run without internet
+
+Install the Python dependencies once and keep a local copy of the case ZIP. OCR for scanned statements needs Windows OCR or an installed Tesseract language pack. Then start the local server with `Start-Anveshan.cmd` and open `http://127.0.0.1:8000/` while disconnected. File intake, traces and reports run on your computer. DNS, IP and certificate views show the supplied snapshots.
+
+Use the top-bar language switch for English or Hindi controls. Source exhibit text stays in its original language. In **Money trail**, select a hop layer and optionally an account. Choose **Vertical** or **Landscape** to change the graph. In **Lawful requests**, open **Edit notice** or **New notice**, edit the fields, select evidence items, then choose **Print / Save as PDF**. On Chrome or Edge select **Save as PDF** in the print destination. The notice editor retains changes while the current portal tab is open. Notices use the **CYBER CRIME DEPARTMENT** header and a draft marker for officer review.
 
 ## Open the sample in a browser
 
