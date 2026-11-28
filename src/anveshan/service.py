@@ -193,6 +193,10 @@ def load_case(root, config, model=None, *, simulated=False, use_ncrp=True):
             path for path in (root / "06_lawful_responses_SIMULATED").glob("*")
             if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(root)])
         output["restricted"] = restricted
+    if use_ncrp and observations:
+        from .judge import ncrp_report_metrics
+        references = read_ncrp(complaint_dir / "ncrp_money_trail_exports", attribution=True)
+        output["ncrp_report_metrics"] = ncrp_report_metrics(output, references)
     return output, statements
 
 def statement_table(statement):

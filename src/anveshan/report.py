@@ -62,11 +62,30 @@ def _selected(case, ack, rule):
 
 def report_excel(case, ack="", rule="FIFO"):
     roots, edges = _selected(case, ack, rule)
-    return workbook_bytes({
-        "Overview": [{"complaint": ack or "All", "tracing_method": rule,
-                      "verified_reported_paise": sum(row["reported_paise"] for row in roots),
-                      "roots": len(roots), "evidence_chain_valid": case["evidence_chain_valid"],
-                      "limitations": case["infrastructure"]["limitations"]}],
+    statements = case.get("statements", {})
+    reference = case.get("ncrp_report_metrics", {}).get(ack or "all", {}) if rule == "FIFO" else {}
+    reference_count = reference.get("debit_groups", 0)
+    reference_total = reference.get("reference_paise", 0)
+    held = sum(sum(row["held"].values()) for row in roots)
+    exited = sum(sum(row["terminal"].values()) for row in roots)
+    entries = [
+        ("Complaint scope", ack or "All supplied complaints"),
+        ("Statements read", len(statements)),
+        ("Transactions normalised", sum(row["row_count"] for row in statements.values())),
+        ("Victim acknowledgements traced", len({row["ack"] for row in roots})),
+        ("Victim UTRs traced", len(roots)),
+        ("Victim money entering (INR)", sum(row["reported_paise"] for row in roots) / 100),
+        ("Outside observed ledger (INR)", exited / 100),
+        ("Still held (INR)", held / 100),
+        ("NCRP debit groups matching within ₹1", f'{reference["within_one_rupee"]} of {reference_count}' if reference_count else "No comparable FIFO reference"),
+        ("NCRP disputed value overlap at debit level (%)", round(100 * reference["overlap_paise"] / reference_total, 2) if reference_total else "No comparable FIFO reference"),
+        ("Attribution rule", {"FIFO": "FIFO · oldest observed lots leave first", "LIFO": "LIFO · newest observed lots leave first",
+                               "PRO": "Pro rata · each available lot shares the outgoing value"}.get(rule, rule)),
+        ("Evidence chain", "Verified" if case["evidence_chain_valid"] else "Review required"),
+        ("Infrastructure limitation", case["infrastructure"]["limitations"]),
+    ]
+    tables = {
+        "Overview": [{"Item": key, "Value": value} for key, value in entries],
         "Victim UTRs": roots, "Money trail": edges,
         "Risk": [{k: v for k, v in row.items() if k != "features"} for row in case["risk"]],
         "Domains": [{"domain": domain, "rdap": record} for domain, record in case["infrastructure"]["domains"].items()],
@@ -82,11 +101,16 @@ def report_excel(case, ack="", rule="FIFO"):
                             if not ack or row["ack"] == ack],
         "Timeline": [item for item in case["timeline"] if not ack or item.get("ack") in (None, ack)],
         "Evidence ledger": case["evidence"], "File warnings": case["parse_errors"],
+        "Relationships": [link for link in case.get("graph", []) if not ack or link.get("ack") in (None, ack)],
+        "Intake and routing": [case["intake"]] if "intake" in case else [],
         "Certification worksheet": [{"status": "Draft for officer and records custodian review",
             "case_reference": ack or "All supplied complaints", "source_exhibits": len(case["evidence"]),
-            "custodian": "", "source_device_or_system": "", "extraction_method": "",
-            "extraction_time_and_zone": "", "signature": ""}],
-    })
+            "custodian": "Pending officer confirmation", "source_device_or_system": "Pending officer confirmation",
+            "extraction_method": "Pending custodian confirmation",
+            "extraction_time_and_zone": "Pending custodian confirmation", "signature": "Pending signature"}],
+    }
+    return workbook_bytes({name: rows or [{"Status": "No records in this evidence scope"}]
+                           for name, rows in tables.items()})
 
 def report_pdf(case, ack="", rule="FIFO"):
     roots, edges = _selected(case, ack, rule)

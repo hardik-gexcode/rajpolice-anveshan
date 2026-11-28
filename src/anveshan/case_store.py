@@ -1,5 +1,6 @@
 """Persist normalized case workspaces and route browser selections."""
 import json
+from datetime import datetime, timezone
 import logging
 from functools import lru_cache
 from http.cookies import SimpleCookie, CookieError
@@ -61,10 +62,23 @@ class CaseStore:
                 if not case["claims"]:
                     raise ValueError("The ZIP must contain at least one readable complaint.")
                 key = secrets.token_hex(12)
+                queues = []
+                summary = case["summary"]
+                if summary["verified_roots"]:
+                    queues.append("Financial Fraud Review")
+                if case["infrastructure"]["domains"] or case["infrastructure"]["ips"]:
+                    queues.append("Digital Infrastructure Review")
+                if case["cross_case"] or case["shared_infrastructure"]:
+                    queues.append("Cross-Case Intelligence")
+                if not queues or case["parse_errors"] or summary["verified_roots"] < summary["reported_roots"]:
+                    queues.append("Evidence Quality Review")
+                case["intake"] = {"receipt": "PS05-" + key[:12].upper(), "status": "Assigned for internal review",
+                                  "routing": queues, "received_at_utc": datetime.now(timezone.utc).isoformat(),
+                                  "delivery": "Anveshan internal demonstration queues"}
                 tables = {account: {"rows": statement_table(stmt), "issues": stmt.issues}
                           for account, stmt in statements.items()}
                 atomic_json(self.path / (key + ".json"), {"case": case, "statements": tables})
-                return key, case["summary"]
+                return key, case["summary"], case["intake"]
         finally:
             self.slots.release()
 
@@ -121,8 +135,8 @@ def switchboard(default, role_for, store, create_app):
                     return reply(200, {"selected": key}, key)
                 if environ.get("CONTENT_TYPE", "").split(";", 1)[0] != "application/zip":
                     return reply(415, {"error": "Choose a PS05 case ZIP."})
-                key, summary = store.ingest(environ["wsgi.input"], int(length))
-                return reply(201, {"selected": key, "summary": summary}, key)
+                key, summary, intake = store.ingest(environ["wsgi.input"], int(length))
+                return reply(201, {"selected": key, "summary": summary, "intake": intake}, key)
             except BlockingIOError as error:
                 return reply(409, {"error": str(error)})
             except (ValueError, BadZipFile, OSError, AttributeError, KeyError):

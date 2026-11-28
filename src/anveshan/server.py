@@ -20,6 +20,7 @@ from wsgiref.simple_server import WSGIServer, make_server
 from .evidence import audit
 from .case_store import CaseStore, switchboard
 from .ingest import parse_statement
+from .judge import compare_uploaded_key, prediction
 from .report import report_excel, report_pdf
 from .service import config_at, load_case, statement_table
 
@@ -153,6 +154,19 @@ def application(case, statements, *, analyst_password=None, reviewer_password=No
                 return response({"error": "Simulated records require reviewer access."}, 403)
             record("review_simulated_records")
             return response(restricted)
+        if method == "GET" and path == "/api/predictions":
+            return response(prediction(public), extra=(("Content-Disposition", 'attachment; filename="predictions.json"'),))
+        if method == "POST" and path == "/api/judge-score":
+            if role != "reviewer" or environ.get("HTTP_X_ANVESHAN_INTAKE") != "1":
+                return response({"error": "Reviewer access is required to compare an answer key."}, 403)
+            try:
+                submission = json.loads(read_body(environ, 12 * 1024 ** 2))
+                key_bytes = base64.b64decode(submission["key"], validate=True)
+                result = compare_uploaded_key(public, key_bytes, submission["suffix"], submission["schema"])
+            except (ValueError, KeyError, TypeError, AttributeError, OSError):
+                return response({"error": "Check the key file, table names, unique IDs and scoring specification."}, 422)
+            record("judge_score", expected=result["expected_items"], matched=result["match"])
+            return response(result)
         if method == "POST" and path == "/api/review":
             if role != "reviewer":
                 return response({"error": "A reviewer must approve this export."}, 403)

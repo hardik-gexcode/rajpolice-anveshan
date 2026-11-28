@@ -3,7 +3,7 @@ from collections import defaultdict
 import csv
 import json
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from openpyxl import load_workbook
 
@@ -255,3 +255,41 @@ def compare_ncrp(case, observations):
             "gross_reference_groups": len(expected_by_gross),
             "counts": {k: sum(x["reason"] == k for x in items) for k in sorted({x["reason"] for x in items})},
             "items": items}
+
+def ncrp_report_metrics(case, observations):
+    """Summarize observed references at debit level, independent of lot attribution."""
+    groups = defaultdict(lambda: defaultdict(lambda: [0, 0]))
+    for item in compare_ncrp(case, observations)["items"]:
+        ack, _, sender, recipient, utr, day = item["key"]
+        bucket = groups[ack][sender, recipient, utr, day]
+        bucket[0] += item["reference_paise"] or 0
+        bucket[1] += item["predicted_paise"] or 0
+    def summarize(values):
+        eligible = [(expected, actual) for expected, actual in values if expected > 0]
+        total = sum(expected for expected, _ in eligible)
+        return {"debit_groups": len(eligible), "within_one_rupee": sum(abs(e-a) <= 100 for e,a in eligible),
+                "reference_paise": total,
+                "overlap_paise": sum(min(e,a) for e,a in eligible)}
+    return {"all": summarize(pair for values in groups.values() for pair in values.values()),
+            **{ack: summarize(values.values()) for ack, values in groups.items()}}
+
+def compare_uploaded_key(case, key_bytes, suffix, schema):
+    """Score the already-processed case. The key is discarded after comparison."""
+    if suffix not in {".json", ".csv", ".xlsx"} or not isinstance(schema, dict):
+        raise ValueError("Use a JSON, CSV, or XLSX key and a JSON scoring specification.")
+    tables = schema.get("tables")
+    if not isinstance(tables, list) or not tables or len(tables) > 32 or any(
+            not isinstance(table, dict) or table.get("answer_file") or table.get("prediction_file")
+            or not table.get("keys") or not table.get("columns") for table in tables):
+        raise ValueError("Provide a scoring specification for the uploaded single key file.")
+    with TemporaryDirectory(prefix="anveshan-judge-") as directory:
+        root = Path(directory)
+        answer = root / ("answer" + suffix)
+        answer.write_bytes(key_bytes)
+        adapter = schema.get("prediction_adapter")
+        kind = adapter.get("format", "json") if isinstance(adapter, dict) else "json"
+        if kind not in {"json", "csv", "xlsx"}:
+            raise ValueError("Choose a single-file prediction adapter.")
+        computed = root / ("computed." + kind)
+        write_predictions(prediction(case), computed, adapter)
+        return compare(computed, answer, schema)

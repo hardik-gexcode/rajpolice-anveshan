@@ -5,7 +5,7 @@ const nav = [
   ["home","⌂","Home"],["desk","▣","Case desk"],["statements","▤","Statements"],
   ["risk","◈","Mule risk"],["trail","↗","Money trail"],["infra","◎","Infrastructure"],
   ["joint","⌘","Joint graph"],["requests","≡","Lawful requests"],["report","⇩","Case report"]
-  ,["intake","↥","Case intake"],["validation","◩","Model validation"]
+  ,["intake","↥","Case intake"],["validation","◩","Model validation"],["judge","✓","Judge check"]
 ];
 const state = {data:null, tab:"desk", ack:"", rule:"FIFO", account:"", utr:"", q:"", page:0,
   activityRange:"3M", activityMeasure:"payments", portable:false, preview:null, statements:new Map(), restricted:null, focus:"", layers:new Set(["money","infrastructure","bridge","cross-case","pending"])};
@@ -76,6 +76,8 @@ function desk() {
   ].sort((a,b)=>a.time.localeCompare(b.time));
   const chronology=events.length ? `<div class="timeline">${events.map(e=>`<article><span class="marker ${e.kind==="registration"?"infra":""}"></span>
     <time datetime="${esc(e.time)}">${esc(dates.format(new Date(e.time)))}</time><div><strong>${esc(e.label)}</strong>${small(nice(e.kind))}</div></article>`).join("")}</div>` : blank("No timeline results.");
+  const intake=data.intake;
+  const routing=intake?'<div class="mt">'+panel("Intake receipt","<p>"+code(intake.receipt)+" · "+esc(intake.status)+"</p><p>"+esc(intake.routing.join(" · "))+"</p>",intake.delivery)+"</div>":"";
   return deskHeading(subject)+
     `<div class="cards">${metric("Reported loss",rs(scope.reduce((a,b)=>a+b.amount,0)),"From the complaint records")}
     ${metric("Verified UTRs",data.trails.FIFO.roots.filter(scoped).length+" / "+scope.length,"Matched to statement debits")}
@@ -87,7 +89,7 @@ function desk() {
     ${panel("Case timeline",chronology,"Registration and payment evidence in IST.")}</div>
     <div class="mt">${panel("Complaint register",table(["Acknowledgement","Reported payments","Domains",""],
       data.case_metadata.filter(scoped).filter(x=>ok(x.ack,x.description,...x.domains)).map(x=>[
-      code(x.ack)+"<br>"+small(x.description),data.claims.filter(c=>c.ack===x.ack).length,refs(x.domains),btn("Open","ack",x.ack)])))}</div>`;
+      code(x.ack)+"<br>"+small(x.description),data.claims.filter(c=>c.ack===x.ack).length,refs(x.domains),btn("Open","ack",x.ack)])))}</div>`+routing;
 }
 function statements() {
   const list=Object.values(state.data.statements), current=state.data.statements[state.account];
@@ -229,6 +231,17 @@ function intake(){
       ...workspace.cases.map(item=>[code(item.label)+(item.id===workspace.selected?" · open":""),btn("Open","workspace",item.id)])
     ]))+'</div>';
 }
+function judge(){
+  if(state.portable||!state.data.reviewer)return page("Judge check","Use reviewer access in the live workspace to score a case.");
+  const result=state.judgeResult;
+  const form='<form class="stack" id="judge-check"><label for="answer-key">1. Answer key</label><input id="answer-key" type="file" accept=".json,.csv,.xlsx" required><label for="answer-schema">2. Scoring specification (JSON)</label><input id="answer-schema" type="file" accept=".json" required><div class="actions"><button class="action primary" type="submit">Compare answer key</button></div><p id="judge-status" role="status"></p></form>';
+  const download='<a class="action" href="'+esc(appURL("/api/predictions"))+'">Download computed predictions</a>';
+  const body=page("Judge check","Compare the open case with an independently supplied answer key. The case is scored before the key is read.")+
+    panel("Reference comparison",form,"The scoring specification identifies the tables, unique IDs, columns and tolerances.",download);
+  if(!result)return body;
+  return body+'<div class="mt">'+panel("Comparison results",'<p>'+esc(result.match+" of "+result.expected_items+" exact · "+result.different+" different · "+result.missing+" missing · "+result.ambiguous+" ambiguous · "+result.unexpected+" unexpected")+'</p>'+table(["Table","ID","Status"],[...result.items,...result.extras].slice(0,100).map(r=>[esc(r.table),esc(r.key.join(" / ")),esc(r.status)])),
+    "Download the full comparison for every row and field.",btn("Download comparison JSON","judge-download"))+'</div>';
+}
 function validation(){
   const result=state.data.model_evaluation;
   const pct=value=>(100*value).toFixed(2)+"%";
@@ -241,7 +254,7 @@ function validation(){
     "The precision-first threshold was selected on validation before evaluating the holdout.")+
     '<div class="mt">'+panel("Review both queues",blank("Precision-first is for a smaller review queue. Standard review covers more positives. Labels from your actual investigations are needed to estimate operational precision."),"",btn("Open mule risk","go","risk"))+'</div>';
 }
-const views={home,desk,statements,risk,trail,infra,joint,requests,report,intake,validation};
+const views={home,desk,statements,risk,trail,infra,joint,requests,report,intake,validation,judge};
 const shades={money:"#bc4c21",infrastructure:"#236654",bridge:"#93670a","cross-case":"#624c85",pending:"#77867d"};
 function drawGraph(){
   const canvas=$("#graph")||$("#hero-graph");
@@ -368,6 +381,25 @@ function route(){
 }
 window.addEventListener("hashchange",()=>{route();window.scrollTo(0,0);});
 document.addEventListener("submit",async e=>{
+  if(e.target.id==="judge-check"){
+    e.preventDefault();
+    const key=$("#answer-key").files[0], schema=$("#answer-schema").files[0], status=$("#judge-status");
+    const control=e.target.querySelector("button");
+    if(!key||!schema)return;
+    if(key.size>8*1024*1024||schema.size>256*1024){status.textContent="Use a key up to 8 MB and a specification up to 256 KB.";return;}
+    control.disabled=true;status.textContent="Comparing the open case with the answer key…";
+    try {
+      const data=await new Promise((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(reader.result.split(",",2)[1]);reader.onerror=reject;reader.readAsDataURL(key);
+      });
+      const response=await get("/api/judge-score",{method:"POST",headers:{"Content-Type":"application/json","X-Anveshan-Intake":"1"},
+        body:JSON.stringify({key:data,suffix:"."+key.name.split(".").pop().toLowerCase(),schema:JSON.parse(await schema.text())})});
+      state.judgeResult=await response.json();
+      render();
+    }catch(error){status.textContent=error.message||"The comparison could not be read.";control.disabled=false;}
+    return;
+  }
   if(e.target.id!=="case-upload")return;
   e.preventDefault();
   const file=$("#case-zip").files[0];
@@ -382,6 +414,7 @@ document.addEventListener("submit",async e=>{
   }catch(error){status.textContent=error.message;control.disabled=false;}
 });
 async function openWorkspace(){
+  state.judgeResult=null;
   state.ack="";state.rule="FIFO";state.utr="";state.q="";state.focus="";state.preview=null;state.restricted=null;
   state.statements.clear();
   $("#search").value="";
@@ -440,6 +473,11 @@ document.addEventListener("click",async e=>{
   if(action==="preview-close"){state.preview=null;state.page=0;render();return;}
   if(action==="retry"){boot();return;}
   if(action==="priority"){state.priorityOnly=!state.priorityOnly;render();return;}
+  if(action==="judge-download"){
+    const link=document.createElement("a"), url=URL.createObjectURL(new Blob([JSON.stringify(state.judgeResult,null,2)],{type:"application/json"}));
+    link.href=url;link.download="judge-comparison.json";link.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+    return;
+  }
   try{
     if(action==="workspace"){
       await get("/api/case-select",{method:"POST",headers:{"Content-Type":"application/json","X-Anveshan-Intake":"1"},
