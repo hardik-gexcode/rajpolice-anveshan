@@ -11,6 +11,7 @@ if not defined CASE (
 )
 set "PYTHON=python"
 if exist ".venv\Scripts\python.exe" set "PYTHON=.venv\Scripts\python.exe"
+if defined ANVESHAN_PYTHON set "PYTHON=%ANVESHAN_PYTHON%"
 "%PYTHON%" -c "import sys; assert sys.version_info >= (3,12)" >nul 2>&1
 if errorlevel 1 (
   echo Python 3.12 or later is required. See README.md for setup.
@@ -20,11 +21,12 @@ if errorlevel 1 (
 set "PYTHONPATH=%~dp0src;%PYTHONPATH%"
 "%PYTHON%" -c "import anveshan.server" >nul 2>&1
 if errorlevel 1 (
-  echo Install requirements first with python -m pip install -e .
+  echo The selected Python does not have Anveshan's dependencies.
+  echo Run python -m pip install -r requirements.txt or use the Codex Python as described in the quickstart.
   pause
   exit /b 2
 )
-echo Starting the full workspace. Wait for the server readiness message, then open http://127.0.0.1:8000/.
+echo Starting the full workspace. Open the local address printed when the server is ready.
 "%PYTHON%" -m anveshan serve --input "%CASE%" --model models/synthetic.json %2 %3 %4 %5 %6 %7 %8 %9
 set "RESULT=%ERRORLEVEL%"
 if not "%RESULT%"=="0" pause

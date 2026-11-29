@@ -21,7 +21,7 @@ from .evidence import audit
 from .case_store import CaseStore, switchboard
 from .ingest import parse_statement
 from .judge import compare_uploaded_key, prediction
-from .notice_mail import options as notice_mail_enabled, send_notice
+from .notice_mail import delivery_mode, send_notice
 from .report import report_excel, report_pdf
 from .service import config_at, load_case, statement_table
 
@@ -158,20 +158,24 @@ def application(case, statements, *, analyst_password=None, reviewer_password=No
         if method == "GET" and path == "/api/predictions":
             return response(prediction(public), extra=(("Content-Disposition", 'attachment; filename="predictions.json"'),))
         if method == "GET" and path == "/api/notice-mail":
-            return response({"direct": role == "reviewer" and notice_mail_enabled()})
+            mode = delivery_mode(local_demo) if role == "reviewer" else ""
+            return response({"direct": bool(mode), "transport": mode})
         if method == "POST" and path == "/api/notice-mail":
             if role != "reviewer" or environ.get("HTTP_X_ANVESHAN_INTAKE") != "1":
                 return response({"error": "Reviewer access is required to send a notice."}, 403)
-            if not notice_mail_enabled():
-                return response({"error": "Direct delivery needs an SMTP relay. Open your mail app instead."}, 503)
+            mode = delivery_mode(local_demo)
+            if not mode:
+                return response({"error": "No sending account is available. Open your mail app to send this notice."}, 503)
             try:
-                result = send_notice(json.loads(read_body(environ, 3 * 1024 * 1024)))
+                result = send_notice(json.loads(read_body(environ, 3 * 1024 * 1024)), mode)
             except ValueError as error:
                 return response({"error": str(error)}, 422)
             except (OSError, RuntimeError):
                 record("notice_mail_unconfirmed")
-                return response({"error": "The relay did not confirm delivery. Check your mail logs before retrying."}, 502)
-            record("notice_mail_submitted", accepted=result["accepted"], refused=len(result["refused"]))
+                error = ("Outlook did not confirm submission. Check its Outbox and security prompts before retrying."
+                         if mode == "outlook" else "The relay did not confirm submission. Check your mail logs before retrying.")
+                return response({"error": error}, 502)
+            record("notice_mail_submitted", accepted=result["accepted"], refused=len(result["refused"]), transport=mode)
             return response(result)
         if method == "POST" and path == "/api/judge-score":
             if role != "reviewer" or environ.get("HTTP_X_ANVESHAN_INTAKE") != "1":
@@ -250,6 +254,8 @@ def serve(case, statements, host, port, *, audit_path=None, case_store=None):
                       reviewer_password=os.environ.get("ANVESHAN_REVIEWER_PASSWORD"), case_store=case_store)
     with make_server(host, port, app, server_class=ThreadedServer) as server:
         print(f"Anveshan available at http://{host}:{server.server_port}", flush=True)
-        print("Notice email: SMTP configured." if notice_mail_enabled() else
-              "Notice email: use Open mail app or restart with --configure-mail to enable direct send.", flush=True)
+        mode = delivery_mode(local)
+        print({"smtp": "Notice email: SMTP configured.",
+               "outlook": "Notice email: direct send uses the default classic Outlook account."}.get(
+                   mode, "Notice email: use Open mail app. No direct sending account was detected."), flush=True)
         server.serve_forever()

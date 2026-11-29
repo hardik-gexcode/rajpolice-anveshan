@@ -20,6 +20,8 @@ Use the top-bar language switch for English or Hindi controls. Source exhibit te
 
 On a notice card, **Save PDF** opens the browser's Save as PDF dialog using the prefilled notice or your current edits. **Email notice** opens a draft with editable To, CC, subject, and body. Add a bank name and verified email to populate that browser's CC dropdown. You can also type an address directly. Bank email addresses are entered by the operator.
 
+On Windows, the local portal can use an existing signed-in **classic Outlook** profile. Start the portal normally. If classic Outlook is registered, **Send email** submits through its default account. Outlook may request approval and may queue the message in its Outbox. If classic Outlook is unavailable, **Open mail app** opens a draft in the registered mail client.
+
 To enable direct send on Windows, start the local portal from PowerShell with mail setup. Enter the SMTP details from your authorized mail provider at the prompts. The password stays in the Python process for this server session.
 
 ```powershell

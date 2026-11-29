@@ -4,14 +4,56 @@ import os
 import re
 import smtplib
 import ssl
+import json
+import subprocess
 from email.message import EmailMessage
 from getpass import getpass, GetPassWarning
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import warnings
 
 ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 
 def options():
     return all(os.environ.get("ANVESHAN_SMTP_" + key) for key in ("HOST", "USER", "PASSWORD"))
+
+def delivery_mode(local):
+    if options():
+        return "smtp"
+    if local and os.name == "nt":
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"Outlook.Application\CLSID"):
+                return "outlook"
+        except OSError:
+            pass
+    return ""
+
+def submit_to_outlook(to, cc, subject, body, attachment):
+    command = r"""
+$ErrorActionPreference = 'Stop'
+$reader = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8)
+$draft = $reader.ReadToEnd() | ConvertFrom-Json
+$outlook = New-Object -ComObject Outlook.Application
+if ($outlook.Session.Accounts.Count -lt 1) { throw 'Outlook has no sending account.' }
+$item = $outlook.CreateItem(0)
+$item.To = $draft.to
+$item.CC = $draft.cc
+$item.Subject = $draft.subject
+$item.Body = $draft.body
+if ($draft.attachment) { $null = $item.Attachments.Add([string]$draft.attachment) }
+$item.Send()
+"""
+    powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    with TemporaryDirectory(prefix="anveshan-notice-") as directory:
+        path = Path(directory) / "notice-draft.pdf"
+        if attachment:
+            path.write_bytes(attachment)
+        data = json.dumps({"to": "; ".join(to), "cc": "; ".join(cc), "subject": subject,
+                           "body": body, "attachment": str(path) if attachment else ""})
+        subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
+                       input=data.encode("utf-8"), capture_output=True, timeout=14, check=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 def prompt_settings():
     if not os.isatty(0):
@@ -35,7 +77,7 @@ def prompt_settings():
     os.environ.update(ANVESHAN_SMTP_HOST=host, ANVESHAN_SMTP_PORT=port, ANVESHAN_SMTP_USER=user,
                       ANVESHAN_SMTP_FROM=sender, ANVESHAN_SMTP_PASSWORD=password)
 
-def send_notice(data):
+def send_notice(data, mode="smtp"):
     if not isinstance(data, dict) or data.get("confirmed") is not True:
         raise ValueError("Confirm the recipient and message before sending.")
     def addresses(value):
@@ -54,8 +96,22 @@ def send_notice(data):
         raise ValueError("Enter a one-line subject up to 180 characters.")
     if not isinstance(body, str) or not body.strip() or len(body) > 12000:
         raise ValueError("Enter a message up to 12,000 characters.")
-    if not options():
-        raise RuntimeError("Direct delivery needs an SMTP relay.")
+    attachment = data.get("pdf")
+    binary = b""
+    if attachment:
+        if not isinstance(attachment, str) or len(attachment) > 2800000:
+            raise ValueError("Attach a PDF up to 2 MB.")
+        binary = base64.b64decode(attachment, validate=True)
+        if len(binary) > 2 * 1024 * 1024 or not binary.startswith(b"%PDF-"):
+            raise ValueError("Attach a PDF up to 2 MB.")
+    if mode == "outlook":
+        try:
+            submit_to_outlook(to, cc, subject.strip(), body, binary)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise RuntimeError("Outlook did not confirm submission. Check its Outbox and security prompts before retrying.") from error
+        return {"accepted": len(to) + len(cc), "refused": [], "transport": "outlook"}
+    if mode != "smtp" or not options():
+        raise RuntimeError("Direct delivery needs an authorized sending account.")
     user = os.environ["ANVESHAN_SMTP_USER"]
     sender = addresses(os.environ.get("ANVESHAN_SMTP_FROM", user))
     if len(sender) != 1:
@@ -67,13 +123,7 @@ def send_notice(data):
         message["Cc"] = ", ".join(cc)
     message["Subject"] = subject.strip()
     message.set_content(body)
-    attachment = data.get("pdf")
-    if attachment:
-        if not isinstance(attachment, str) or len(attachment) > 2800000:
-            raise ValueError("Attach a PDF up to 2 MB.")
-        binary = base64.b64decode(attachment, validate=True)
-        if len(binary) > 2 * 1024 * 1024 or not binary.startswith(b"%PDF-"):
-            raise ValueError("Attach a PDF up to 2 MB.")
+    if binary:
         message.add_attachment(binary, maintype="application", subtype="pdf", filename="notice-draft.pdf")
     port = int(os.environ.get("ANVESHAN_SMTP_PORT", "465"))
     context = ssl.create_default_context()

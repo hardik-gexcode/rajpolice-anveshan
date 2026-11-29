@@ -7,6 +7,17 @@ from anveshan.notice_mail import send_notice
 
 
 class NoticeMailTests(unittest.TestCase):
+    def test_outlook_submits_reviewed_notice_without_smtp(self):
+        data = {"confirmed": True, "to": "recipient@example.org", "cc": "bank@example.org",
+                "subject": "Draft for review", "body": "Synthetic case"}
+        with patch("anveshan.notice_mail.submit_to_outlook") as submit:
+            result = send_notice(data, "outlook")
+            with self.assertRaises(ValueError):
+                send_notice(data | {"confirmed": False}, "outlook")
+        submit.assert_called_once_with(["recipient@example.org"], ["bank@example.org"],
+                                       "Draft for review", "Synthetic case", b"")
+        self.assertEqual(result, {"accepted": 2, "refused": [], "transport": "outlook"})
+
     def test_reviewed_notice_hands_off_to_tls_relay(self):
         settings = {"ANVESHAN_SMTP_HOST": "relay.example", "ANVESHAN_SMTP_USER": "officer@example.org",
                     "ANVESHAN_SMTP_PASSWORD": "fixture-secret"}

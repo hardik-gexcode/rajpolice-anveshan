@@ -923,7 +923,7 @@ function openNoticeMail(record){
     const data=payload();
     if(!data.confirmed){status.textContent=phrase("Confirm the recipients and authorization first.","पहले प्राप्तकर्ताओं और अनुमति की पुष्टि करें।");return;}
     send.disabled=true;
-    status.textContent=phrase("Submitting to the mail relay…","मेल सर्वर को भेजा जा रहा है…");
+    status.textContent=phrase("Submitting your email…","ईमेल भेजा जा रहा है…");
     try{
       const pdf=$("#notice-mail-pdf").files[0];
       if(pdf){
@@ -934,17 +934,21 @@ function openNoticeMail(record){
         });
       }
       const result=await(await get("/api/notice-mail",{method:"POST",headers:{"Content-Type":"application/json","X-Anveshan-Intake":"1"},body:JSON.stringify(data)})).json();
-      status.textContent=phrase("Accepted by mail relay: ","मेल सर्वर ने स्वीकार किया: ")+result.accepted+
-        (result.refused.length?phrase(". Refused: ","। अस्वीकार: ")+result.refused.join(", "):"");
+      status.textContent=result.transport==="outlook"
+        ? phrase("Submitted to Outlook. Check its Outbox or Sent Items for status.","Outlook को भेजा गया। स्थिति के लिए Outbox या Sent Items देखें।")
+        : phrase("Accepted by mail relay: ","मेल सर्वर ने स्वीकार किया: ")+result.accepted+
+          (result.refused.length?phrase(". Refused: ","। अस्वीकार: ")+result.refused.join(", "):"");
     }catch(error){status.textContent=error.message;send.disabled=false;}
   });
   status.textContent=state.portable
-    ? phrase("This offline viewer can open your mail app. For direct send, open the local portal started with --configure-mail.","यह ऑफ़लाइन व्यूअर मेल ऐप खोल सकता है। सीधे भेजने के लिए --configure-mail के साथ स्थानीय पोर्टल शुरू करें।")
-    : phrase("Direct send needs mail setup. Open your mail app, or restart the portal with --configure-mail.","सीधे भेजने के लिए मेल सेटअप चाहिए। मेल ऐप खोलें, या --configure-mail के साथ पोर्टल फिर से शुरू करें।");
+    ? phrase("This offline viewer opens your mail app. Direct send is available from the local portal when it has a sending account.","यह ऑफ़लाइन व्यूअर मेल ऐप खोलता है। सीधे भेजने के लिए स्थानीय पोर्टल में प्रेषक खाता चाहिए।")
+    : phrase("No direct sending account was detected. Use Open mail app to send through your signed-in mail app.","सीधे भेजने के लिए कोई खाता नहीं मिला। साइन इन किए हुए मेल ऐप से भेजने के लिए मेल ऐप खोलें।");
   if(!state.portable)get("/api/notice-mail").then(response=>response.json()).then(config=>{
     if(config.direct){
       send.disabled=false;
-      status.textContent=phrase("Direct send is ready. Check the recipients and confirm before sending.","सीधे भेजने की सुविधा तैयार है। भेजने से पहले प्राप्तकर्ताओं की जाँच करके पुष्टि करें।");
+      status.textContent=config.transport==="outlook"
+        ? phrase("Send email uses your default account in classic Outlook.","ईमेल भेजने के लिए क्लासिक Outlook का डिफ़ॉल्ट खाता इस्तेमाल होगा।")
+        : phrase("Direct send is ready. Check the recipients and confirm before sending.","सीधे भेजने की सुविधा तैयार है। भेजने से पहले प्राप्तकर्ताओं की जाँच करके पुष्टि करें।");
     }
   }).catch(()=>{});
   dialog.showModal();
