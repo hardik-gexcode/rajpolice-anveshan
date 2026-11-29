@@ -20,6 +20,12 @@ Use the top-bar language switch for English or Hindi controls. Source exhibit te
 
 On a notice card, **Save PDF** opens the browser's Save as PDF dialog using the prefilled notice or your current edits. **Email notice** opens a draft with editable To, CC, subject, and body. Add a bank name and verified email to populate that browser's CC dropdown. You can also type an address directly. Bank email addresses are entered by the operator.
 
+To enable direct send on Windows, start the local portal from PowerShell with mail setup. Enter the SMTP details from your authorized mail provider at the prompts. The password stays in the Python process for this server session.
+
+```powershell
+.\Start-Anveshan.cmd .\judge-demo\Anveshan_Test_Case.zip --configure-mail
+```
+
 **Open mail app** hands off the draft for review in your mail client. For **Send email** within Anveshan, configure an authorized SMTP relay that supports implicit TLS. Set `ANVESHAN_SMTP_HOST`, `ANVESHAN_SMTP_USER`, and `ANVESHAN_SMTP_PASSWORD` in the server process environment before starting it. `ANVESHAN_SMTP_PORT` defaults to 465 and `ANVESHAN_SMTP_FROM` defaults to the configured user. Keep credentials outside the repository. The reviewer confirms the recipients and authorization before sending. The form accepts an optional saved PDF attachment up to 2 MB. Relay acceptance is a submission result. Actual mailbox delivery depends on the mail provider. PDF creation works offline; email delivery needs a connection to the mail service.
 
 ## Open the sample in a browser

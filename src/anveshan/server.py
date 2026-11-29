@@ -250,4 +250,6 @@ def serve(case, statements, host, port, *, audit_path=None, case_store=None):
                       reviewer_password=os.environ.get("ANVESHAN_REVIEWER_PASSWORD"), case_store=case_store)
     with make_server(host, port, app, server_class=ThreadedServer) as server:
         print(f"Anveshan available at http://{host}:{server.server_port}", flush=True)
+        print("Notice email: SMTP configured." if notice_mail_enabled() else
+              "Notice email: use Open mail app or restart with --configure-mail to enable direct send.", flush=True)
         server.serve_forever()

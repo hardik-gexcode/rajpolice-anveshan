@@ -5,11 +5,35 @@ import re
 import smtplib
 import ssl
 from email.message import EmailMessage
+from getpass import getpass, GetPassWarning
+import warnings
 
 ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 
 def options():
     return all(os.environ.get("ANVESHAN_SMTP_" + key) for key in ("HOST", "USER", "PASSWORD"))
+
+def prompt_settings():
+    if not os.isatty(0):
+        raise ValueError("Run mail setup in an interactive terminal.")
+    host = input("SMTP hostname: ").strip()
+    port = input("SMTP implicit TLS port [465]: ").strip() or "465"
+    user = input("SMTP login: ").strip()
+    sender = input("Verified From address [SMTP login]: ").strip() or user
+    if not re.fullmatch(r"[A-Za-z0-9.-]+", host) or not port.isascii() or not port.isdigit() or not 1 <= int(port) <= 65535:
+        raise ValueError("Enter an SMTP hostname and implicit TLS port.")
+    if not user or not ADDRESS.fullmatch(sender):
+        raise ValueError("Enter the SMTP login and one verified From email address.")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", GetPassWarning)
+            password = getpass("SMTP password or provider app password: ")
+    except GetPassWarning as error:
+        raise ValueError("This terminal cannot securely prompt for the SMTP password.") from error
+    if not password:
+        raise ValueError("An SMTP password is required.")
+    os.environ.update(ANVESHAN_SMTP_HOST=host, ANVESHAN_SMTP_PORT=port, ANVESHAN_SMTP_USER=user,
+                      ANVESHAN_SMTP_FROM=sender, ANVESHAN_SMTP_PASSWORD=password)
 
 def send_notice(data):
     if not isinstance(data, dict) or data.get("confirmed") is not True:

@@ -938,9 +938,14 @@ function openNoticeMail(record){
         (result.refused.length?phrase(". Refused: ","। अस्वीकार: ")+result.refused.join(", "):"");
     }catch(error){status.textContent=error.message;send.disabled=false;}
   });
-  status.textContent=phrase("Open the mail app to review the draft there, or use direct send when configured.","मेल ऐप में प्रारूप देखें, या सेटअप होने पर सीधे भेजें।");
+  status.textContent=state.portable
+    ? phrase("This offline viewer can open your mail app. For direct send, open the local portal started with --configure-mail.","यह ऑफ़लाइन व्यूअर मेल ऐप खोल सकता है। सीधे भेजने के लिए --configure-mail के साथ स्थानीय पोर्टल शुरू करें।")
+    : phrase("Direct send needs mail setup. Open your mail app, or restart the portal with --configure-mail.","सीधे भेजने के लिए मेल सेटअप चाहिए। मेल ऐप खोलें, या --configure-mail के साथ पोर्टल फिर से शुरू करें।");
   if(!state.portable)get("/api/notice-mail").then(response=>response.json()).then(config=>{
-    if(config.direct)send.disabled=false;
+    if(config.direct){
+      send.disabled=false;
+      status.textContent=phrase("Direct send is ready. Check the recipients and confirm before sending.","सीधे भेजने की सुविधा तैयार है। भेजने से पहले प्राप्तकर्ताओं की जाँच करके पुष्टि करें।");
+    }
   }).catch(()=>{});
   dialog.showModal();
 }

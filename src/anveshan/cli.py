@@ -30,6 +30,8 @@ def _arguments():
             command.add_argument("--reports", action="store_true")
         if name == "serve":
             command.add_argument("--host", default="127.0.0.1")
+            command.add_argument("--configure-mail", action="store_true",
+                                 help="Prompt for SMTP settings for this server session.")
             command.add_argument("--port", type=int, default=8000)
             command.add_argument("--audit", default="data/audit.jsonl")
             command.add_argument("--case-store", type=Path, default=Path("data/cases"))
@@ -76,6 +78,9 @@ def main():
         print(f"Evaluated {results['split']['test']['accounts']} untouched test accounts.")
         return 0
     model = config_at(args.model) if args.model else None
+    if args.command == "serve" and args.configure_mail:
+        from .notice_mail import prompt_settings
+        prompt_settings()
     if args.command in {"serve", "export-html"}:
         print("Loading evidence and reconciling statements. Scanned exhibits may take a moment.", flush=True)
     with case_folder(args.input, include_simulated=getattr(args, "simulated", False)) as source:
