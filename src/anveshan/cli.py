@@ -1,4 +1,5 @@
 import argparse
+import csv
 import json
 from pathlib import Path
 import sys
@@ -30,6 +31,7 @@ def _arguments():
             command.add_argument("--reports", action="store_true")
         if name == "serve":
             command.add_argument("--host", default="127.0.0.1")
+            command.add_argument("--account-review", type=Path, help="Show an account evidence review in the default workspace.")
             command.add_argument("--configure-mail", action="store_true",
                                  help="Prompt for SMTP settings for this server session.")
             command.add_argument("--port", type=int, default=8000)
@@ -51,6 +53,10 @@ def _arguments():
     precision.add_argument("--model", required=True, type=Path)
     precision.add_argument("--output", required=True, type=Path)
     precision.add_argument("--updated-model", type=Path)
+    review = commands.add_parser("review-accounts", help="Find selected IDs in NCRP XLSX and complaint CSV exports.")
+    review.add_argument("--evidence", type=Path, required=True)
+    review.add_argument("--accounts", type=Path, required=True, help="CSV with account_id and optional reported_layer.")
+    review.add_argument("--output", type=Path, required=True)
     return parser.parse_args()
 
 def main():
@@ -61,6 +67,18 @@ def main():
         print(f"Matched {result['match']} / {result['expected_items']} reference items; {result['unexpected']} extras.")
         return int(args.fail_on_difference and (result["match"] != result["expected_items"] or result["unexpected"]))
     config = config_at(args.config)
+    if args.command == "review-accounts":
+        from .account_review import review_accounts
+        with args.accounts.open(encoding="utf-8-sig", newline="") as handle:
+            rows = csv.DictReader(handle)
+            if "account_id" not in (rows.fieldnames or []):
+                raise ValueError("The account list needs an account_id column.")
+            accounts = {row["account_id"].strip(): (row.get("reported_layer") or "").strip()
+                        for row in rows if row["account_id"]}
+        result = review_accounts(args.evidence, accounts, config["rules"]["rapid_minutes"])
+        atomic_json(args.output, result)
+        print(f"Reviewed {len(accounts)} accounts. Scanned {sum(result['files_scanned'].values())} files and skipped {len(result['files_skipped'])}.")
+        return 0
     if args.command == "evaluate-precision":
         from .precision import assess
         model = config_at(args.model)
@@ -110,6 +128,11 @@ def main():
     else:
         from .server import serve
         from .case_store import CaseStore
+        if args.account_review:
+            review = config_at(args.account_review)
+            if not isinstance(review, dict) or not isinstance(review.get("accounts"), list):
+                raise ValueError("Choose a JSON report written by review-accounts.")
+            case["account_review"] = review
         serve(case, statements, args.host, args.port, audit_path=args.audit,
               case_store=CaseStore(args.case_store, config, model))
     if args.command in {"analyze", "predict"}:

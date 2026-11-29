@@ -96,3 +96,13 @@ docker run --rm -p 127.0.0.1:8000:8000 \
 Set distinct `ANVESHAN_ANALYST_PASSWORD` and `ANVESHAN_REVIEWER_PASSWORD` values in the private environment file. The Basic Auth usernames are `analyst` and `reviewer`. Use an HTTPS reverse proxy for a network deployment. Set `ANVESHAN_REVIEW_SECRET` for shared review tickets if you change to a multi-worker configuration. Container startup loads and indexes supplied exhibits before serving. Use read-only case mounts and a writable audit volume. The container accepts case data at runtime.
 
 The software is released under MIT. Organizer-provided data and third-party input files retain their source terms. Case results are for investigator review. Organizer scope limits use to synthetic or approved non-personal data.
+### Review selected accounts from NCRP exports
+
+Keep the evidence and the private account list outside the release ZIP. Make a CSV with an `account_id` column and optional `reported_layer`. Point `--evidence` to the folder containing the extracted XLSX and complaint CSV files.
+
+```powershell
+python -m anveshan review-accounts --evidence D:\data --accounts data\pending-account-leads.csv --output data\account-review.json
+.\Start-Anveshan.cmd .\judge-demo\Anveshan_Test_Case.zip --account-review .\data\account-review.json
+```
+
+Open **Mule risk → Selected account review** in the default workspace. The review keeps source row references and separates the reported destination layer from the layer shown on a later action. Priority review requires an exact intermediary account and UTR match within the same acknowledgement, with chronologically consistent timestamps inside the configured rapid window. Review export matches are not a reconciled bank-statement risk score.

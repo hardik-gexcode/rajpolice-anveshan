@@ -111,6 +111,28 @@ function statements() {
       state.preview?"Load a case bundle to include this statement in a trace.":current?.source||"",state.preview?btn("Close preview","preview-close"):"")+
     (state.data.parse_errors.length?`<div class="mt">${panel("Import warnings",`<pre>${esc(state.data.parse_errors.map(e=>e.file+" · "+e.error).join("\n"))}</pre>`)}</div>`:"");
 }
+function accountReview(review) {
+  if (!review) return "";
+  const rows = review.accounts.filter(row=>ok(row.account,row.status,row.reported_layer));
+  const layers = values => values.map(value=>"L"+value).join(", ") || "—";
+  return `<div class="mt">${panel("Selected account review", table(
+    ["Account","Reported layers","Complaint evidence","Review status","Source rows"], rows.map(row=>[
+      code(row.account)+(row.reported_layer?"<br>"+small("Submitted "+row.reported_layer):""),
+      small("Destination "+layers(row.destination_layers))+"<br>"+small("Onward action "+layers(row.onward_action_layers)),
+      small(row.complaints+" complaints · "+row.incoming+" incoming · "+row.outgoing+" onward"),
+      pill(row.status,row.rapid_links.length?"ochre":"")+"<br>"+
+        small(row.rapid_links.length+" time-ordered UTR links within "+review.rapid_window_minutes+" min")+
+        (row.nonincreasing_time_links?"<br>"+small(row.nonincreasing_time_links+" timestamp conflicts"):""),
+      row.evidence.length?`<details><summary>${row.matches} matching rows</summary>${
+        row.rapid_links.slice(0,12).map(link=>`<div class="detail-row"><strong>${link.seconds}s onward</strong>
+          <br>${small(link.credit+" → "+link.debit)}</div>`).join("")
+      }${row.evidence.slice(0,20).map(item=>`<div class="detail-row">${esc(item.kind)}
+        · ${code(item.outbound_ref||item.inbound_ref||"—")} · ${item.amount_paise===null?"—":rs(item.amount_paise)}
+        <br>${small(item.source)}</div>`).join("")}
+        ${row.matches>20?small("Showing the first 20 rows. The local review JSON has every match."):""}</details>`:small("No matching rows")
+    ])), "Complaint exports support lead review. A bank-statement risk score requires reconciled statement evidence."
+  )}${review.files_skipped.length?panel("Account review coverage",small(review.files_skipped.length+" files skipped. See the review JSON for details.")):""}</div>`;
+}
 function risk(){
   const colors={High:"red",Medium:"orange",Watch:"ochre",Low:"green"};
   const rows=state.data.risk.filter(r=>(!state.priorityOnly||r.ml?.precision_first)&&ok(r.account,r.owner,r.bank,...r.signals.map(s=>s.code)));
@@ -123,7 +145,8 @@ function risk(){
       r.ml?pill(r.ml.precision_first?"Precision-first":r.ml.triage?"Review suggested":"Below threshold",r.ml.triage?"ochre":"")+"<br>"+
         small("Boost "+r.ml.synthetic_boost_score.toFixed(3)+" · anomaly "+r.ml.isolation_score.toFixed(3)):small("Rules only")
     ])),"Scores support triage. The baseline was evaluated on independent synthetic cases.",
-    state.data.model_evaluation?filter("Precision-first only","priority","",Boolean(state.priorityOnly)):"");
+    state.data.model_evaluation?filter("Precision-first only","priority","",Boolean(state.priorityOnly)):"")+
+    accountReview(state.data.account_review);
 }
 function graphShell(name) {
   return `<div class="graph-tools"><label>${phrase("Layout","लेआउट")} <select id="graph-layout" aria-label="Graph layout">

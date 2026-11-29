@@ -46,14 +46,16 @@ def application(case, statements, *, analyst_password=None, reviewer_password=No
     if reviewer_password and analyst_password == reviewer_password:
         raise ValueError("Analyst and reviewer passwords must differ.")
     restricted = case.get("restricted")
-    public = {key: value for key, value in case.items() if key != "restricted"}
+    public = {key: value for key, value in case.items() if key not in {"restricted", "account_review"}}
     secret = review_secret.encode() if review_secret else secrets.token_bytes(32)
     known_acks = {c["ack"] for c in case["claims"]}
     bundle = {url: (files("anveshan").joinpath("web", name).read_bytes(), mime)
               for url, (name, mime) in STATIC.items()}
     browser_payloads = {}
     for role in ("analyst", "reviewer"):
-        encoded = json.dumps(public | {"reviewer": role == "reviewer", "restricted_available": bool(restricted)},
+        reviewer = role == "reviewer"
+        review = {"account_review": case["account_review"]} if reviewer and "account_review" in case else {}
+        encoded = json.dumps(public | review | {"reviewer": reviewer, "restricted_available": bool(restricted)},
                              ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
         browser_payloads[role] = (encoded, gzip.compress(encoded, compresslevel=4, mtime=0))
 
