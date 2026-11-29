@@ -16,6 +16,12 @@ Install the Python dependencies once and keep a local copy of the case ZIP. OCR 
 
 Use the top-bar language switch for English or Hindi controls. Source exhibit text stays in its original language. In **Money trail**, select a hop layer and optionally an account. Choose **Vertical** or **Landscape** to change the graph. In **Lawful requests**, open **Edit notice** or **New notice**, edit the fields, select evidence items, then choose **Print / Save as PDF**. On Chrome or Edge select **Save as PDF** in the print destination. The notice editor retains changes while the current portal tab is open. Notices use the **CYBER CRIME DEPARTMENT** header and a draft marker for officer review.
 
+### Notice PDF and email shortcuts
+
+On a notice card, **Save PDF** opens the browser's Save as PDF dialog using the prefilled notice or your current edits. **Email notice** opens a draft with editable To, CC, subject, and body. Add a bank name and verified email to populate that browser's CC dropdown. You can also type an address directly. Bank email addresses are entered by the operator.
+
+**Open mail app** hands off the draft for review in your mail client. For **Send email** within Anveshan, configure an authorized SMTP relay that supports implicit TLS. Set `ANVESHAN_SMTP_HOST`, `ANVESHAN_SMTP_USER`, and `ANVESHAN_SMTP_PASSWORD` in the server process environment before starting it. `ANVESHAN_SMTP_PORT` defaults to 465 and `ANVESHAN_SMTP_FROM` defaults to the configured user. Keep credentials outside the repository. The reviewer confirms the recipients and authorization before sending. The form accepts an optional saved PDF attachment up to 2 MB. Relay acceptance is a submission result. Actual mailbox delivery depends on the mail provider. PDF creation works offline; email delivery needs a connection to the mail service.
+
 ## Open the sample in a browser
 
 Double-click the separate release file **Anveshan_PS05_Demo.html**. It contains its styles, scripts, normalized sample evidence and report downloads. For a new organizer-supplied bundle, generate another portable viewer after local setup:

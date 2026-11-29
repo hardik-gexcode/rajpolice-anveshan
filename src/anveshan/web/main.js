@@ -219,7 +219,7 @@ function visibleDrafts(){
 function requests(){
   const records=visibleDrafts();
   const content=records.map((r,i)=>`<div class="list-card"><details><summary>${esc(r.holder+" · "+nice(r.kind))}</summary>
-    <pre id="draft-${i}">${esc(r.body)}</pre><div class="mt actions">${btn("Edit notice","notice",i,true)}${btn("Copy draft","copy","draft-"+i)}</div></details></div>`).join("");
+    <pre id="draft-${i}">${esc(r.body)}</pre></details><div class="mt actions">${btn("Save PDF","notice-pdf",i,true)}${btn("Email notice","notice-email",i)}${btn("Edit notice","notice",i)}${btn("Copy draft","copy","draft-"+i)}</div></div>`).join("");
   const privateReview=state.data.reviewer&&state.data.restricted_available?`<div class="mt">${panel("Simulated lawful response review",
     state.restricted?table(["Account","IP / port","Exact IST","Status","Evidence"],state.restricted.cgnat.map(r=>
       [code(r.account),code(r.ip+":"+(r.port??"?")),esc(r.ist),esc(nice(r.match)),refs(r.evidence)])):blank("Open the supplied simulated responses in reviewer mode."),
@@ -491,6 +491,8 @@ document.addEventListener("click",async e=>{
   if(!trigger)return;
   const {action,value}=trigger.dataset;
   if(action==="notice"){openNotice(value===""?null:visibleDrafts()[Number(value)]);return;}
+  if(action==="notice-pdf"){openNotice(visibleDrafts()[Number(value)],true);return;}
+  if(action==="notice-email"){openNoticeMail(visibleDrafts()[Number(value)]);return;}
   if(action==="go"){location.hash=value;return;}
   if(action==="account-request"){state.q=value.toLowerCase();$("#search").value=value;location.hash="requests";return;}
   if(action==="rule"){state.rule=value;render();return;}
@@ -717,6 +719,7 @@ const translation={
   "Import evidence":"साक्ष्य अपलोड करें","Case ZIP":"प्रकरण ZIP","Import and analyze":"अपलोड और विश्लेषण करें",
   "Saved workspaces":"सहेजे गए प्रकरण","Sample case":"नमूना प्रकरण","Open":"खोलें",
   "Request drafts":"अनुरोध के प्रारूप","Edit notice":"नोटिस संपादित करें","New notice":"नया नोटिस",
+  "Save PDF":"PDF सहेजें","Email notice":"नोटिस ईमेल करें",
   "Copy draft":"प्रारूप कॉपी करें","Export report":"रिपोर्ट निर्यात करें","Download PDF":"PDF डाउनलोड करें",
   "Download Excel":"Excel डाउनलोड करें","Evidence ledger":"साक्ष्य सूची","Chain verified":"साक्ष्य शृंखला सत्यापित",
   "Intake receipt":"पंजीकरण रसीद","Compare answer key":"उत्तर-कुंजी से तुलना करें","Held-out results":"परीक्षण परिणाम",
@@ -761,10 +764,13 @@ const noticeItems={
   hosting:[["IP allocation history for the stated interval","निर्दिष्ट अवधि का IP आवंटन इतिहास"],["Preserve relevant service records","संबंधित सेवा अभिलेख सुरक्षित रखें"]],
   isp:[["IP and source-port allocation for the specified timestamp","निर्दिष्ट समय पर IP और स्रोत पोर्ट का आवंटन"]],
 };
-function openNotice(record){
+function noticeKey(record){
+  return JSON.stringify([state.workspace?.selected||"sample",record?.ack||state.ack||"",record?.kind,record?.holder,record?.facts||{}]);
+}
+function openNotice(record,quick=false){
   const scope=record?.ack||state.ack||"";
   const facts=record?.facts||{};
-  const key=JSON.stringify([state.workspace?.selected||"sample",scope,record?.kind,record?.holder,facts]);
+  const key=noticeKey(record);
   const previous=state.noticeDrafts.get(key);
   const available=noticeItems[record?.kind||"bank"]||noticeItems.bank;
   const initial={
@@ -781,6 +787,27 @@ function openNotice(record){
     context:["Case facts and purpose of the request","प्रकरण के तथ्य और अनुरोध का उद्देश्य"],signature:["Officer name and designation","अधिकारी का नाम और पद"]
   };
   const values=previous?.values||initial;
+  const selectedChecks=previous?.checks||available.map(()=>Boolean(record));
+  function print(current,checks,extra){
+    const paper=$("#notice-print");
+    paper.className=current.orientation==="landscape"?"notice-landscape":"notice-portrait";
+    const lines=["reference","account","ifsc","branch","utr","moment","domain","ip","port","asn"].filter(field=>current[field])
+      .map(field=>`<tr><th scope="row">${esc(phrase(...labels[field]))}</th><td>${esc(current[field])}</td></tr>`).join("");
+    const items=available.filter((_,i)=>checks[i]).map(captions=>phrase(...captions)).concat(extra.split("\n").filter(Boolean));
+    paper.innerHTML=`<header><h1>CYBER CRIME DEPARTMENT</h1><p>${esc(current.office)}</p></header>
+    <p class="notice-mark">${phrase("DRAFT · FOR OFFICER REVIEW","प्रारूप · अधिकारी की समीक्षा हेतु")}</p>
+    <div class="notice-ref"><span>${esc(phrase("Notice reference","नोटिस क्रमांक"))} · ${esc(current.number||"—")}</span><span>${esc(phrase("Date","दिनांक"))} · ${esc(current.date||"—")}</span></div>
+    <h2>${phrase("NOTICE","नोटिस")}</h2>
+    ${current.authority?`<p class="notice-authority">${esc(current.authority)}</p>`:""}
+    <p><b>${phrase("To","प्रति")}</b><br>${esc(current.recipient||"—")}</p>
+    ${lines?`<table aria-label="Case identifiers"><tbody>${lines}</tbody></table>`:""}
+    ${current.context?`<p>${esc(current.context)}</p>`:""}
+    ${items.length?`<h3>${phrase("Records requested","अनुरोधित अभिलेख")}</h3><ul>${items.map(item=>`<li>${esc(item)}</li>`).join("")}</ul>`:""}
+    <p class="notice-signature">________________________<br>${esc(current.signature||phrase("Officer name and designation","अधिकारी का नाम और पद"))}</p>`;
+    document.body.classList.add("printing-notice");
+    window.print();
+  }
+  if(quick){print(values,selectedChecks,previous?.extra||"");return;}
   const fields=Object.entries(labels).map(([name,captions])=>{
     const caption=phrase(...captions);
     const multiline=["office","recipient","context"].includes(name);
@@ -789,7 +816,7 @@ function openNotice(record){
       `<input name="${name}" type="${name==="date"?"date":"text"}" value="${esc(values[name])}">`}</label>`;
   }).join("");
   const checks=available.map((captions,i)=>`<label class="notice-check"><input type="checkbox" name="request-${i}"
-    ${previous?.checks[i]?"checked":""}><span>${esc(phrase(...captions))}</span></label>`).join("");
+    ${selectedChecks[i]?"checked":""}><span>${esc(phrase(...captions))}</span></label>`).join("");
   const dialog=$("#notice-editor");
   dialog.innerHTML=`<h2 id="notice-title">${phrase("Edit lawful notice","विधिसम्मत नोटिस संपादित करें")}</h2>
     <p class="secondary">${phrase("Draft for officer review. Confirm the authority, recipient and requested records before signing.","अधिकारी की समीक्षा हेतु प्रारूप। हस्ताक्षर से पहले विधिक आधार, प्राप्तकर्ता और अनुरोधित अभिलेख सत्यापित करें।")}</p>
@@ -814,25 +841,107 @@ function openNotice(record){
   form.addEventListener("submit",event=>{
     event.preventDefault();
     const {current,checks,extra}=capture();
-    const paper=$("#notice-print");
-    paper.className=current.orientation==="landscape"?"notice-landscape":"notice-portrait";
-    const lines=["reference","account","ifsc","branch","utr","moment","domain","ip","port","asn"].filter(field=>current[field])
-      .map(field=>`<tr><th scope="row">${esc(phrase(...labels[field]))}</th><td>${esc(current[field])}</td></tr>`).join("");
-    const items=available.filter((_,i)=>checks[i]).map(captions=>phrase(...captions)).concat(extra.split("\n").filter(Boolean));
-    paper.innerHTML=`<header><h1>CYBER CRIME DEPARTMENT</h1><p>${esc(current.office)}</p></header>
-    <p class="notice-mark">${phrase("DRAFT · FOR OFFICER REVIEW","प्रारूप · अधिकारी की समीक्षा हेतु")}</p>
-    <div class="notice-ref"><span>${esc(phrase("Notice reference","नोटिस क्रमांक"))} · ${esc(current.number||"—")}</span><span>${esc(phrase("Date","दिनांक"))} · ${esc(current.date||"—")}</span></div>
-    <h2>${phrase("NOTICE","नोटिस")}</h2>
-    ${current.authority?`<p class="notice-authority">${esc(current.authority)}</p>`:""}
-    <p><b>${phrase("To","प्रति")}</b><br>${esc(current.recipient||"—")}</p>
-    ${lines?`<table aria-label="Case identifiers"><tbody>${lines}</tbody></table>`:""}
-    ${current.context?`<p>${esc(current.context)}</p>`:""}
-    ${items.length?`<h3>${phrase("Records requested","अनुरोधित अभिलेख")}</h3><ul>${items.map(item=>`<li>${esc(item)}</li>`).join("")}</ul>`:""}
-    <p class="notice-signature">________________________<br>${esc(current.signature||phrase("Officer name and designation","अधिकारी का नाम और पद"))}</p>`;
-    document.body.classList.add("printing-notice");
-    window.print();
+    print(current,checks,extra);
   });
   dialog.showModal();
 }
 window.addEventListener("afterprint",()=>document.body.classList.remove("printing-notice"));
+
+function openNoticeMail(record){
+  if(!record)return;
+  let contacts=[];
+  try{
+    const saved=JSON.parse(savedPreference("anveshan-notice-cc","[]"));
+    if(Array.isArray(saved))contacts=saved.filter(item=>typeof item?.name==="string"&&typeof item?.email==="string").slice(0,30);
+  }catch(_error){}
+  const prior=state.noticeDrafts.get(noticeKey(record));
+  const edited=prior?.values;
+  const relevant=noticeItems[record.kind]||noticeItems.bank;
+  const selected=prior?.checks||relevant.map(()=>true);
+  const renderedFacts=edited?[
+    "Recipient: "+edited.recipient,"Complaint reference: "+edited.reference,
+    ...[["Notice reference","number"],["Notice date","date"],["Office","office"],["Authority","authority"],
+        ["Account","account"],["IFSC","ifsc"],["Branch","branch"],["UTR","utr"],["Date/time","moment"],
+        ["Domain","domain"],["IP","ip"],["Source port","port"],["ASN","asn"],["Case facts","context"],["Officer","signature"]]
+      .filter(([,field])=>edited[field]).map(([caption,field])=>caption+": "+edited[field]),
+    "",...relevant.filter((_,index)=>selected[index]).map(item=>"- "+phrase(...item)),prior.extra||""
+  ].join("\n"):record.body;
+  const dialog=$("#notice-editor");
+  dialog.innerHTML=`<h2 id="notice-title">${phrase("Email notice","नोटिस ईमेल करें")}</h2>
+    <form id="notice-mail-form" class="stack">
+      <label class="notice-field">To<input name="to" type="email" placeholder="recipient@bank.example" required></label>
+      <label class="notice-field">${phrase("Bank CC contacts","बैंक CC संपर्क")}<select id="notice-cc-contact"></select></label>
+      <label class="notice-field">${phrase("CC · separate addresses with commas","CC · पते अल्पविराम से अलग करें")}<input name="cc" type="text" placeholder="name@example.com"></label>
+      <details><summary>${phrase("Save a verified CC contact","सत्यापित CC संपर्क सहेजें")}</summary>
+        <div class="notice-fields"><label class="notice-field">${phrase("Contact name","संपर्क नाम")}<input id="cc-name" value="${esc(record.holder)}" maxlength="80"></label>
+        <label class="notice-field">Email<input type="email" id="cc-address" maxlength="180"></label></div>
+        <button type="button" class="action" id="cc-save">${phrase("Save to dropdown","ड्रॉपडाउन में सहेजें")}</button>
+      </details>
+      <label class="notice-field">${phrase("Subject","विषय")}<input name="subject" maxlength="180" value="${esc("Draft notice · "+record.ack)}" required></label>
+      <label class="notice-field">${phrase("Message","संदेश")}<textarea name="body" rows="8" maxlength="12000" required>${esc("DRAFT · FOR OFFICER REVIEW\n\n"+renderedFacts)}</textarea></label>
+      <label class="notice-field">${phrase("Attach saved PDF (optional, direct send only)","सहेजा गया PDF संलग्न करें (वैकल्पिक, सीधे भेजने पर)")}<input type="file" id="notice-mail-pdf" accept=".pdf,application/pdf"></label>
+      <p id="notice-mail-status" role="status" class="secondary"></p>
+      <label class="notice-check"><input name="confirmed" type="checkbox">${phrase("I verified the recipients and am authorized to send this message.","मैंने प्राप्तकर्ताओं की पुष्टि की है और यह संदेश भेजने के लिए अधिकृत हूँ।")}</label>
+      <div class="notice-actions"><button type="button" id="notice-mail-close" class="action">${phrase("Close","बंद करें")}</button>
+      <button type="button" class="action" id="notice-mail-client">${phrase("Open mail app","मेल ऐप खोलें")}</button>
+      <button type="submit" class="action primary" id="notice-mail-send" disabled>${phrase("Send email","ईमेल भेजें")}</button></div>
+    </form>`;
+  const form=$("#notice-mail-form"),list=$("#notice-cc-contact"),status=$("#notice-mail-status"),send=$("#notice-mail-send");
+  const refresh=()=>{list.innerHTML=options([["",phrase("Choose a saved contact","सहेजा गया संपर्क चुनें")],
+    ...contacts.map(item=>[item.email,item.name+" · "+item.email])],"");};
+  const setCC=email=>{
+    const values=form.elements.cc.value.split(/[,;]/).map(text=>text.trim()).filter(Boolean);
+    form.elements.cc.value=[...new Set([...values,email])].join(", ");
+  };
+  refresh();
+  list.addEventListener("change",()=>{if(list.value)setCC(list.value);list.value="";});
+  $("#cc-save").addEventListener("click",()=>{
+    const name=$("#cc-name").value.trim(), address=$("#cc-address");
+    const email=address.value.trim();
+    if(!name||!email||!address.checkValidity()){status.textContent=phrase("Enter the contact name and a valid email address.","संपर्क का नाम और सही ईमेल पता दर्ज करें।");return;}
+    contacts=[{name,email},...contacts.filter(item=>item.email!==email)].slice(0,30);
+    remember("anveshan-notice-cc",JSON.stringify(contacts));refresh();setCC(email);address.value="";
+    status.textContent=phrase("Contact added to CC.","संपर्क CC में जोड़ा गया।");
+  });
+  const payload=()=>{
+    const data=Object.fromEntries(new FormData(form));
+    data.confirmed=form.elements.confirmed.checked;
+    return data;
+  };
+  $("#notice-mail-close").addEventListener("click",()=>dialog.close());
+  $("#notice-mail-client").addEventListener("click",()=>{
+    if(!form.reportValidity())return;
+    if($("#notice-mail-pdf").files.length){
+      status.textContent=phrase("Attach the PDF inside your mail app, or remove it here before opening the draft.","मेल ऐप में PDF संलग्न करें, या प्रारूप खोलने से पहले यहाँ से हटाएँ।");return;
+    }
+    const {to,cc,subject,body}=payload();
+    const query=[["cc",cc],["subject",subject],["body",body]].filter(([,v])=>v).map(([k,v])=>k+"="+encodeURIComponent(v)).join("&");
+    location.href="mailto:"+encodeURIComponent(to)+"?"+query;
+  });
+  form.addEventListener("submit",async event=>{
+    event.preventDefault();
+    const data=payload();
+    if(!data.confirmed){status.textContent=phrase("Confirm the recipients and authorization first.","पहले प्राप्तकर्ताओं और अनुमति की पुष्टि करें।");return;}
+    send.disabled=true;
+    status.textContent=phrase("Submitting to the mail relay…","मेल सर्वर को भेजा जा रहा है…");
+    try{
+      const pdf=$("#notice-mail-pdf").files[0];
+      if(pdf){
+        if(pdf.size>2097152)throw new Error(phrase("Attach a PDF up to 2 MB.","अधिकतम 2 MB का PDF संलग्न करें।"));
+        data.pdf=await new Promise((resolve,reject)=>{
+          const reader=new FileReader();
+          reader.onload=()=>resolve(reader.result.split(",",2)[1]);reader.onerror=reject;reader.readAsDataURL(pdf);
+        });
+      }
+      const result=await(await get("/api/notice-mail",{method:"POST",headers:{"Content-Type":"application/json","X-Anveshan-Intake":"1"},body:JSON.stringify(data)})).json();
+      status.textContent=phrase("Accepted by mail relay: ","मेल सर्वर ने स्वीकार किया: ")+result.accepted+
+        (result.refused.length?phrase(". Refused: ","। अस्वीकार: ")+result.refused.join(", "):"");
+    }catch(error){status.textContent=error.message;send.disabled=false;}
+  });
+  status.textContent=phrase("Open the mail app to review the draft there, or use direct send when configured.","मेल ऐप में प्रारूप देखें, या सेटअप होने पर सीधे भेजें।");
+  if(!state.portable)get("/api/notice-mail").then(response=>response.json()).then(config=>{
+    if(config.direct)send.disabled=false;
+  }).catch(()=>{});
+  dialog.showModal();
+}
 boot();

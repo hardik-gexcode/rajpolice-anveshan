@@ -21,6 +21,7 @@ from .evidence import audit
 from .case_store import CaseStore, switchboard
 from .ingest import parse_statement
 from .judge import compare_uploaded_key, prediction
+from .notice_mail import options as notice_mail_enabled, send_notice
 from .report import report_excel, report_pdf
 from .service import config_at, load_case, statement_table
 
@@ -156,6 +157,22 @@ def application(case, statements, *, analyst_password=None, reviewer_password=No
             return response(restricted)
         if method == "GET" and path == "/api/predictions":
             return response(prediction(public), extra=(("Content-Disposition", 'attachment; filename="predictions.json"'),))
+        if method == "GET" and path == "/api/notice-mail":
+            return response({"direct": role == "reviewer" and notice_mail_enabled()})
+        if method == "POST" and path == "/api/notice-mail":
+            if role != "reviewer" or environ.get("HTTP_X_ANVESHAN_INTAKE") != "1":
+                return response({"error": "Reviewer access is required to send a notice."}, 403)
+            if not notice_mail_enabled():
+                return response({"error": "Direct delivery needs an SMTP relay. Open your mail app instead."}, 503)
+            try:
+                result = send_notice(json.loads(read_body(environ, 3 * 1024 * 1024)))
+            except ValueError as error:
+                return response({"error": str(error)}, 422)
+            except (OSError, RuntimeError):
+                record("notice_mail_unconfirmed")
+                return response({"error": "The relay did not confirm delivery. Check your mail logs before retrying."}, 502)
+            record("notice_mail_submitted", accepted=result["accepted"], refused=len(result["refused"]))
+            return response(result)
         if method == "POST" and path == "/api/judge-score":
             if role != "reviewer" or environ.get("HTTP_X_ANVESHAN_INTAKE") != "1":
                 return response({"error": "Reviewer access is required to compare an answer key."}, 403)
