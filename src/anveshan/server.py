@@ -246,7 +246,7 @@ def from_env():
                        review_secret=os.environ.get("ANVESHAN_REVIEW_SECRET"),
                        case_store=CaseStore(os.environ.get("ANVESHAN_CASE_STORE", audit_path.parent / "cases"), config, model))
 
-def serve(case, statements, host, port, *, audit_path=None, case_store=None):
+def serve(case, statements, host, port, *, audit_path=None, case_store=None, open_browser=False):
     local = host in {"127.0.0.1", "localhost"}
     path = Path(audit_path) if audit_path else None
     if path:
@@ -255,9 +255,13 @@ def serve(case, statements, host, port, *, audit_path=None, case_store=None):
                       analyst_password=os.environ.get("ANVESHAN_ANALYST_PASSWORD"),
                       reviewer_password=os.environ.get("ANVESHAN_REVIEWER_PASSWORD"), case_store=case_store)
     with make_server(host, port, app, server_class=ThreadedServer) as server:
-        print(f"Anveshan available at http://{host}:{server.server_port}", flush=True)
+        address = f"http://{host}:{server.server_port}/"
+        print(f"Anveshan available at {address}", flush=True)
         mode = delivery_mode(local)
         print({"smtp": "Notice email: SMTP configured.",
                "outlook": "Notice email: direct send uses the default classic Outlook account."}.get(
                    mode, "Notice email: use Open mail app. No direct sending account was detected."), flush=True)
+        if open_browser and local:
+            import webbrowser
+            webbrowser.open(address)
         server.serve_forever()

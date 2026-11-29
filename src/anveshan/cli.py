@@ -29,9 +29,11 @@ def _arguments():
             command.add_argument("--adapter", type=Path)
         if name == "analyze":
             command.add_argument("--reports", action="store_true")
+        if name in ("serve", "export-html"):
+            command.add_argument("--account-review", type=Path, help="Show an account evidence review in this workspace.")
         if name == "serve":
             command.add_argument("--host", default="127.0.0.1")
-            command.add_argument("--account-review", type=Path, help="Show an account evidence review in the default workspace.")
+            command.add_argument("--open-browser", action="store_true", help="Open a browser after the local server binds.")
             command.add_argument("--configure-mail", action="store_true",
                                  help="Prompt for SMTP settings for this server session.")
             command.add_argument("--port", type=int, default=8000)
@@ -106,6 +108,11 @@ def main():
                                      use_ncrp=not args.statements_only)
         if args.command == "verify-sample":
             observations = read_ncrp(source / "02_complaints" / "ncrp_money_trail_exports", attribution=True)
+    if args.command in ("serve", "export-html") and args.account_review:
+        review = config_at(args.account_review)
+        if not isinstance(review, dict) or not isinstance(review.get("accounts"), list):
+            raise ValueError("Choose a JSON report written by review-accounts.")
+        case["account_review"] = review
     if args.command == "predict":
         write_predictions(prediction(case), args.output, config_at(args.adapter) if args.adapter else None)
     elif args.command == "verify-sample":
@@ -128,13 +135,8 @@ def main():
     else:
         from .server import serve
         from .case_store import CaseStore
-        if args.account_review:
-            review = config_at(args.account_review)
-            if not isinstance(review, dict) or not isinstance(review.get("accounts"), list):
-                raise ValueError("Choose a JSON report written by review-accounts.")
-            case["account_review"] = review
         serve(case, statements, args.host, args.port, audit_path=args.audit,
-              case_store=CaseStore(args.case_store, config, model))
+              case_store=CaseStore(args.case_store, config, model), open_browser=args.open_browser)
     if args.command in {"analyze", "predict"}:
         summary = case["summary"]
         print(f"Imported {len(statements)} statements and verified {summary['verified_roots']} / "

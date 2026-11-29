@@ -106,3 +106,5 @@ python -m anveshan review-accounts --evidence D:\data --accounts data\pending-ac
 ```
 
 Open **Mule risk → Selected account review** in the default workspace. The review keeps source row references and separates the reported destination layer from the layer shown on a later action. Priority review requires an exact intermediary account and UTR match within the same acknowledgement, with chronologically consistent timestamps inside the configured rapid window. Review export matches are not a reconciled bank-statement risk score.
+
+On Windows, append `--open-browser` to the launcher command to open the local portal when the server binds. Keep its console open while using the portal. An offline viewer generated with `export-html --account-review` includes the review and the analyzed case. It is a private file containing evidence.
