@@ -130,7 +130,48 @@ def _linked_transfers(incoming, outgoing, minutes):
     return links, unresolved_time
 
 
-def review_accounts(folder, accounts, rapid_minutes):
+def _export_signals(links, records, rules):
+    by_credit = defaultdict(list)
+    for link in links:
+        by_credit[link["credit"]].append(link)
+    signals = {}
+    for reference, group in by_credit.items():
+        # An outbound UTR recorded with inconsistent details is ambiguous.
+        counts = defaultdict(int)
+        for link in group:
+            counts[link["outbound_ref"]] += 1
+        debits = sorted(
+            (records[link["debit"]] for link in group if counts[link["outbound_ref"]] == 1
+             and (records[link["debit"]]["amount_paise"] or 0) > 0),
+            key=lambda row: row["time"],
+        )
+        credit = records[reference]["amount_paise"] or 0
+        debit_total = sum(row["amount_paise"] for row in debits)
+        if (credit >= 100 * rules["rapid_min_rupees"] and credit > 0
+                and debit_total >= credit * rules["rapid_fraction"]):
+            signals.setdefault("RAPID", {"code": "RAPID", "points": rules["weights"]["RAPID"],
+                                          "evidence": [reference, *(row["source"] for row in debits)],
+                                          "credit_paise": credit, "linked_debits_paise": debit_total})
+        for index, first in enumerate(debits):
+            start = datetime.fromisoformat(first["time"])
+            recipients = {}
+            for debit in debits[index:]:
+                delay = (datetime.fromisoformat(debit["time"]) - start).total_seconds()
+                if delay > rules["fanout_minutes"] * 60:
+                    break
+                if debit["receiver"]:
+                    recipients.setdefault(debit["receiver"], debit["source"])
+                if len(recipients) >= rules["fanout_count"]:
+                    signals.setdefault("FANOUT", {"code": "FANOUT", "points": rules["weights"]["FANOUT"],
+                                                   "evidence": [reference, *recipients.values()],
+                                                   "recipients": len(recipients), "seconds": int(delay)})
+                    break
+            if "FANOUT" in signals:
+                break
+    return list(signals.values())
+
+
+def review_accounts(folder, accounts, rules):
     if not folder.is_dir():
         raise ValueError("Choose a folder containing the NCRP workbooks and complaint CSVs.")
     account_set = set(accounts)
@@ -176,14 +217,16 @@ def review_accounts(folder, accounts, rapid_minutes):
         incoming = [row for row in matched if row["kind"] == "transfer" and row["receiver"] == account]
         outgoing = [row for row in matched if row["kind"] == "transfer" and row["sender"] == account]
         complaints = {row["ack"] for row in matched}
-        links, unresolved = _linked_transfers(incoming, outgoing, rapid_minutes)
+        links, unresolved = _linked_transfers(incoming, outgoing, rules["rapid_minutes"])
+        signals = _export_signals(links, {row["source"]: row for row in matched}, rules)
         results.append({
             "account": account, "reported_layer": reported_layer,
             "destination_layers": sorted({row["layer"] for row in incoming if row["layer"] is not None}),
             "onward_action_layers": sorted({row["layer"] for row in outgoing if row["layer"] is not None}),
             "complaints": len(complaints), "matches": len(matched), "incoming": len(incoming), "outgoing": len(outgoing),
             "rapid_links": links, "nonincreasing_time_links": unresolved, "evidence": matched,
+            "export_signals": signals, "export_points": min(100, sum(signal["points"] for signal in signals)) if signals else None,
             "status": "Priority review" if links else "Evidence found" if matched else "No evidence found",
         })
-    return {"files_scanned": counts, "files_skipped": errors, "rapid_window_minutes": rapid_minutes,
+    return {"files_scanned": counts, "files_skipped": errors, "rapid_window_minutes": rules["rapid_minutes"],
             "accounts": results}

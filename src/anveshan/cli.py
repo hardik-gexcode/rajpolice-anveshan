@@ -77,7 +77,7 @@ def main():
                 raise ValueError("The account list needs an account_id column.")
             accounts = {row["account_id"].strip(): (row.get("reported_layer") or "").strip()
                         for row in rows if row["account_id"]}
-        result = review_accounts(args.evidence, accounts, config["rules"]["rapid_minutes"])
+        result = review_accounts(args.evidence, accounts, config["rules"])
         atomic_json(args.output, result)
         print(f"Reviewed {len(accounts)} accounts. Scanned {sum(result['files_scanned'].values())} files and skipped {len(result['files_skipped'])}.")
         return 0

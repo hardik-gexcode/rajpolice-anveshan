@@ -33,6 +33,7 @@ const page = (t,sub,extra="") => `<div class="page-head"><div><h1>${esc(t)}</h1>
 const metric = (t,v,sub) => `<article class="metric"><span>${esc(t)}</span><b>${esc(v)}</b><small>${esc(sub)}</small></article>`;
 const filter = (t,a,v,on) => `<button class="filter" type="button" data-action="${a}" data-value="${esc(v)}" aria-pressed="${on}">${esc(t)}</button>`;
 const methods = () => `<div class="pills" aria-label="Tracing method">${[["FIFO","FIFO"],["LIFO","LIFO"],["PRO","Pro rata"]].map(([k,v])=>filter(v,"rule",k,state.rule===k)).join("")}</div>`;
+const ruleMeter = (score, label) => `<meter min="0" max="100" value="${score}" aria-label="${esc(label)}"></meter>`;
 const refs = v => esc(Array.isArray(v)?v.join(" · "):v);
 let resize, activityResize, graphZoom, toastTimer;
 function notify(message) {
@@ -111,42 +112,70 @@ function statements() {
       state.preview?"Load a case bundle to include this statement in a trace.":current?.source||"",state.preview?btn("Close preview","preview-close"):"")+
     (state.data.parse_errors.length?`<div class="mt">${panel("Import warnings",`<pre>${esc(state.data.parse_errors.map(e=>e.file+" · "+e.error).join("\n"))}</pre>`)}</div>`:"");
 }
-function accountReview(review) {
+function accountReview(review, scoredRows) {
   if (!review) return "";
   const rows = review.accounts.filter(row=>ok(row.account,row.status,row.reported_layer));
   const layers = values => values.map(value=>"L"+value).join(", ") || "—";
-  return `<div class="mt">${panel("Selected account review", table(
-    ["Account","Reported layers","Complaint evidence","Review status","Source rows"], rows.map(row=>[
-      code(row.account)+(row.reported_layer?"<br>"+small("Submitted "+row.reported_layer):""),
-      small("Destination "+layers(row.destination_layers))+"<br>"+small("Onward action "+layers(row.onward_action_layers)),
+  const weights=Object.entries(state.data.risk_weights||{});
+  const calculation=weights.length?`<details class="mt"><summary>How the rule score is calculated</summary>
+    <p>Score = min(100, sum of the weights for the rules that fire)). Each rule contributes once.</p>
+    <p>${esc(weights.map(([rule,weight])=>rule+" "+weight).join(" · "))}</p>
+    <p>FIFO uses oldest funds first. LIFO uses newest funds first. Pro rata allocates each debit in proportion to the funds present. These choices determine traced layers. The account risk score uses transaction evidence.</p>
+    </details>`:"";
+  return `<div class="mt">${panel("Selected account review", methods()+calculation+table(
+    ["Account","Layer","Mule risk score","Evidence coverage","Review status","Supporting evidence"], [...rows.map(row=>[
+      code(row.account),
+      row.destination_layers.length?code(layers(row.destination_layers))+"<br>"+small("Complaint layer"):small("Unverified"),
+      row.export_points!=null?ruleMeter(row.export_points,"Provisional rule points")+" "+pill(row.export_points+" points · provisional","ochre")+"<br>"+
+        small(row.export_signals.map(signal=>signal.code+" +"+signal.points).join(" · ")):small("Unavailable"),
       small(row.complaints+" complaints · "+row.incoming+" incoming · "+row.outgoing+" onward"),
       pill(row.status,row.rapid_links.length?"ochre":"")+"<br>"+
         small(row.rapid_links.length+" time-ordered UTR links within "+review.rapid_window_minutes+" min")+
         (row.nonincreasing_time_links?"<br>"+small(row.nonincreasing_time_links+" timestamp conflicts"):""),
       row.evidence.length?`<details><summary>${row.matches} matching rows</summary>${
+        (row.export_signals||[]).map(signal=>`<div class="detail-row"><strong>${esc(signal.code)} +${signal.points}</strong><br>
+          ${small(signal.code==="RAPID" ? rs(signal.linked_debits_paise)+" linked out of "+rs(signal.credit_paise)
+            : signal.recipients+" distinct recipients within "+signal.seconds+" seconds")}<br>
+          ${small(signal.evidence.join(" · "))}</div>`).join("")
+      }${
         row.rapid_links.slice(0,12).map(link=>`<div class="detail-row"><strong>${link.seconds}s onward</strong>
           <br>${small(link.credit+" → "+link.debit)}</div>`).join("")
       }${row.evidence.slice(0,20).map(item=>`<div class="detail-row">${esc(item.kind)}
         · ${code(item.outbound_ref||item.inbound_ref||"—")} · ${item.amount_paise===null?"—":rs(item.amount_paise)}
         <br>${small(item.source)}</div>`).join("")}
         ${row.matches>20?small("Showing the first 20 rows. The local review JSON has every match."):""}</details>`:small("No matching rows")
-    ])), "Complaint exports support lead review. A bank-statement risk score requires reconciled statement evidence."
+    ]),...scoredRows]), "The trace method updates statement-supported layers. Complaint layers and provisional points use the source rows shown."
   )}${review.files_skipped.length?panel("Account review coverage",small(review.files_skipped.length+" files skipped. See the review JSON for details.")):""}</div>`;
 }
 function risk(){
   const colors={High:"red",Medium:"orange",Watch:"ochre",Low:"green"};
   const rows=state.data.risk.filter(r=>(!state.priorityOnly||r.ml?.precision_first)&&ok(r.account,r.owner,r.bank,...r.signals.map(s=>s.code)));
-  return page("Mule risk board","Review account scores and the source transactions behind each flag.")+
-    panel("Account evidence",table(["Account","Rule score","Triggered evidence","Model triage"],rows.map(r=>[
+  const scoredRows=rows.map(r=>[
       " <strong>"+esc(r.owner||r.bank)+"</strong><br>"+code(r.account)+"<br>"+small(r.bank),
-      `<meter min="0" max="100" value="${r.score}" aria-label="Rule score"></meter> ${r.score} / 100<br>${pill(r.band,colors[r.band])}`,
+      `${ruleMeter(r.score,"Rule score")} ${r.score} / 100<br>${pill(r.band,colors[r.band])}`,
       r.signals.length?`<details><summary>${esc(r.signals.map(s=>s.code).join(", "))}</summary>${r.signals.map(s=>`<div class="detail-row">
         <strong>${esc(s.code)} +${s.weight}</strong><p>${esc(s.description)}</p>${small(nice(s.basis))}<br>${small(s.evidence.join(" · "))}</div>`).join("")}</details>`:small("No rule triggered."),
       r.ml?pill(r.ml.precision_first?"Precision-first":r.ml.triage?"Review suggested":"Below threshold",r.ml.triage?"ochre":"")+"<br>"+
         small("Boost "+r.ml.synthetic_boost_score.toFixed(3)+" · anomaly "+r.ml.isolation_score.toFixed(3)):small("Rules only")
-    ])),"Scores support triage. The baseline was evaluated on independent synthetic cases.",
-    state.data.model_evaluation?filter("Precision-first only","priority","",Boolean(state.priorityOnly)):"")+
-    accountReview(state.data.account_review);
+    ]);
+  const title=page("Mule risk board","Review account scores and the source transactions behind each flag.");
+  if(state.data.account_review){
+    const depthByAccount=new Map();
+    const traceLabel=state.rule==="PRO"?"Pro rata":state.rule;
+    for(const edge of state.data.trails[state.rule].edges.filter(scoped)){
+      if(!edge.traced_paise||edge.kind==="RETURN_TO_VICTIM")continue;
+      if(!depthByAccount.has(edge.receiver))depthByAccount.set(edge.receiver,new Set());
+      depthByAccount.get(edge.receiver).add(edge.layer+1);
+    }
+    return title+accountReview(state.data.account_review,scoredRows.map(([account,score,evidence,triage],index)=>{
+      const depths=[...(depthByAccount.get(rows[index].account)||[])].sort((a,b)=>a-b);
+      return [account,depths.length?code(depths.map(n=>"L"+n).join(", "))+"<br>"+small(traceLabel+" trail"):small("No traced layer"),
+        score,small("Bank statement"),triage,evidence];
+    }));
+  }
+  return title+panel("Account evidence",table(["Account","Rule score","Triggered evidence","Model triage"],scoredRows),
+    "Scores support triage. The baseline was evaluated on independent synthetic cases.",
+    state.data.model_evaluation?filter("Precision-first only","priority","",Boolean(state.priorityOnly)):"");
 }
 function graphShell(name) {
   return `<div class="graph-tools"><label>${phrase("Layout","लेआउट")} <select id="graph-layout" aria-label="Graph layout">
@@ -424,7 +453,8 @@ async function fillStatement(){
 }
 function route(){
   const key=location.hash.slice(1);
-  state.tab=Object.hasOwn(views,key)?key:"desk";
+  const initialTab=state.portable&&state.data?.account_review?"risk":"desk";
+  state.tab=Object.hasOwn(views,key)?key:initialTab;
   render();if(state.tab==="statements")fillStatement();
 }
 window.addEventListener("hashchange",()=>{route();window.scrollTo(0,0);});
